@@ -148,6 +148,7 @@ describe("riwayatPesanan: isi dan urutan (PRD §7.4)", () => {
       nomorPesanan: selesaiTamu.nomorPesanan,
       tautan: selesaiTamu.tautan,
       status: "Selesai",
+      jumlah: 1,
       totalBayar: 45123,
       email: emailTamu,
       emailGagal: false,

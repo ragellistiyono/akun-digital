@@ -26,6 +26,7 @@ export async function riwayatPesanan(emailMember: string) {
       nomorPesanan: pesanan.nomorPesanan,
       tautan: pesanan.tautan,
       status: pesanan.status,
+      jumlah: pesanan.jumlah,
       totalBayar: pesanan.totalBayar,
       email: pesanan.email,
       emailGagal: pesanan.emailGagal,

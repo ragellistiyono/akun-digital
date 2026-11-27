@@ -11,3 +11,15 @@ export function teksSalinSemua(
 ) {
   return kolom.map(({ nama, nilai }) => `${nama}: ${nilai}`).join("\n");
 }
+
+export function teksSalinDaftarItemStok(
+  daftar: readonly { kolom: Parameters<typeof teksSalinSemua>[0] }[],
+) {
+  return daftar
+    .map(({ kolom }, i) =>
+      daftar.length === 1
+        ? teksSalinSemua(kolom)
+        : `Item stok ${i + 1}\n${teksSalinSemua(kolom)}`,
+    )
+    .join("\n\n");
+}

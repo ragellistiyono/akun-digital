@@ -1,14 +1,27 @@
 "use client";
 
-import { useActionState } from "react";
+import Link from "next/link";
+import { useActionState, useState } from "react";
 
-import { NOMINAL_PESANAN_GRATIS } from "@/domain/produk-gratis";
+import {
+  batasiJumlahPesanan,
+  batasJumlahPesanan,
+} from "@/domain/jumlah-pesanan";
+import {
+  NOMINAL_PESANAN_GRATIS,
+  PUKUL_RESET_JATAH,
+  sisaJatahSetelahAmbil,
+} from "@/domain/produk-gratis";
 import { rincianNominal } from "@/domain/rincian-nominal";
 import { rupiah } from "@/lib/rupiah";
 import { cn } from "@/lib/utils";
 import type { bacaCheckout } from "@/server/pesanan";
 
 import { BilahLekat } from "../../../_components/bilah-lekat";
+import {
+  PemilihJumlah,
+  useSegarkanSaatReset,
+} from "../../../_components/pemilih-jumlah";
 import { PesanGalat } from "../../../_components/pesan-galat";
 import { RincianNominal } from "../../../_components/rincian-nominal";
 import { aksiAmbilGratis, type KeadaanFormAmbilGratis } from "../aksi";
@@ -31,7 +44,7 @@ const { keterangan: KETERANGAN_GRATIS } = rincianNominal("Gratis");
  * Metode. Tata letaknya sama dengan form checkout biasa (DESIGN.md "Tata letak halaman", pola Dua kolom): Produk dan
  * email di kolom kiri, rincian, jatah, dan tombol di kolom kanan.
  *
- * Bila Sisa jatah sudah 0 saat Checkout dibuka, pesan jatah habis tampil sebagai pengganti tombol "Ambil gratis".
+ * Bila Sisa jatah sudah 0, tombol "Ambil gratis" dinonaktifkan dan pesan jatah habis tampil.
  * "Ambil gratis" langsung berjalan tanpa dialog penegasan, dan selama diproses tombolnya bertuliskan "Mengambil…".
  * Penolakannya tampil sebagai pesan galat di atas tombol. Sisa jatah dan pesannya datang dari server (sisaJatah).
  */
@@ -48,6 +61,19 @@ export function FormAmbilGratis({
     KeadaanFormAmbilGratis,
     FormData
   >(aksiAmbilGratis, {});
+  const [jumlahPilihan, setJumlah] = useState(checkout.jumlah);
+  const masihSiklusSama =
+    keadaan.resetBerikutnya === undefined ||
+    keadaan.resetBerikutnya === jatah.resetBerikutnya.toISOString();
+  const sisa =
+    (masihSiklusSama ? keadaan.sisaJatah : undefined) ?? jatah.sisaJatah;
+  const maksimum = batasJumlahPesanan(
+    keadaan.stokVarian ?? checkout.stokVarian,
+    sisa,
+  );
+  const jumlah = batasiJumlahPesanan(jumlahPilihan, maksimum);
+  const galat = masihSiklusSama ? keadaan.galat : undefined;
+  useSegarkanSaatReset(jatah.resetBerikutnya);
 
   return (
     <form action={aksi} noValidate className="tata-dua-kolom mt-6">
@@ -60,6 +86,8 @@ export function FormAmbilGratis({
           </span>{" "}
           <span className="text-pensil-redup">· {checkout.namaVarian}</span>
         </p>
+
+        <PemilihJumlah jumlah={jumlah} maksimum={maksimum} ubah={setJumlah} />
 
         <div className="flex flex-col gap-2">
           <label htmlFor="email" className={KELAS_LABEL}>
@@ -92,19 +120,50 @@ export function FormAmbilGratis({
             {KETERANGAN_GRATIS}
           </p>
         </section>
-        <p className="mt-4 text-[18px]">{jatah.teksJatah}</p>
-        {keadaan.galat && <PesanGalat pesan={keadaan.galat} className="mt-4" />}
-        {jatah.pesanJatahHabis ? (
-          <p role="status" className={cn(PANEL, "mt-6")}>
+        <div aria-live="polite" className="mt-4 text-[18px]">
+          <p>
+            Jatah Anda: sisa {sisa} dari {jatah.batasPerMember}
+          </p>
+          {jumlah > 0 && (
+            <p>
+              Setelah pengambilan: sisa {sisaJatahSetelahAmbil(sisa, jumlah)}{" "}
+              dari {jatah.batasPerMember}
+            </p>
+          )}
+          <p className="mt-2 text-[16px] text-pensil-redup">
+            Jatah direset setiap hari pukul {PUKUL_RESET_JATAH}.
+          </p>
+        </div>
+        {galat && <PesanGalat pesan={galat} className="mt-4" />}
+        {!galat && jatah.pesanJatahHabis && (
+          <p role="status" className={cn(PANEL, "mt-4 text-aksi")}>
             {jatah.pesanJatahHabis}
           </p>
-        ) : (
-          <BilahLekat>
-            <button type="submit" disabled={sedangMemproses} className="tombol">
-              {sedangMemproses ? "Mengambil…" : "Ambil gratis"}
-            </button>
-          </BilahLekat>
         )}
+        {!galat && maksimum === 0 && sisa > 0 && (
+          <p className="mt-4 text-aksi">
+            Stok Varian ini habis. Pilih Varian lain.
+          </p>
+        )}
+        <p className="mt-4 text-[15px] text-pensil-redup">
+          Dengan mengambil, Anda menyetujui{" "}
+          <Link
+            href="/syarat-ketentuan"
+            className="text-pulpen underline decoration-2 underline-offset-4"
+          >
+            Syarat &amp; Ketentuan
+          </Link>
+          .
+        </p>
+        <BilahLekat>
+          <button
+            type="submit"
+            disabled={sedangMemproses || maksimum === 0}
+            className="tombol"
+          >
+            {sedangMemproses ? "Mengambil…" : "Ambil gratis"}
+          </button>
+        </BilahLekat>
       </div>
     </form>
   );

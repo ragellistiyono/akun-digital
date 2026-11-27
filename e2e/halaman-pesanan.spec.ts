@@ -2,7 +2,13 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import {
+  expect,
+  test,
+  type Locator,
+  type Page,
+  konteksTanpaPengumuman,
+} from "./perlengkapan-toko";
 import { eq } from "drizzle-orm";
 
 // DATABASE_URL dan ITEM_STOK_KEY berasal dari .env.ci yang dimuat playwright.config.ts, jadi data ini masuk
@@ -145,13 +151,15 @@ test("setelah pembayaran lewat Qrispy tiruan, Halaman Pesanan menampilkan Item s
     });
     await salin.click();
     await expect(salin).toHaveText("Tersalin");
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
-      nilai,
-    );
+    expect(
+      await page.evaluate(async () =>
+        (await navigator.clipboard.readText()).replaceAll("\r\n", "\n"),
+      ),
+    ).toBe(nilai);
   }
 
   const tautanPesanan = page.url();
-  const browserBaru = await browser.newContext({ baseURL });
+  const browserBaru = await konteksTanpaPengumuman(browser, { baseURL });
   try {
     expect(await browserBaru.cookies()).toEqual([]);
     const halamanBaru = await browserBaru.newPage();
@@ -239,9 +247,11 @@ test('tombol Salin berubah menjadi "Tersalin" dengan ikon Check dan warna st-sel
     warnaDesain("st-selesai-bg", "terang"),
   );
   await expect(salin).toHaveCSS("color", warnaDesain("st-selesai", "terang"));
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
-    "GNS-8Q2K-L7PX",
-  );
+  expect(
+    await page.evaluate(async () =>
+      (await navigator.clipboard.readText()).replaceAll("\r\n", "\n"),
+    ),
+  ).toBe("GNS-8Q2K-L7PX");
 
   await page.clock.runFor(1_599);
   await expect(salin).toHaveText("Tersalin");
@@ -296,7 +306,11 @@ test('tombol "Salin semua" di kepala kartu Item stok menyalin satu baris per kol
     "color",
     warnaDesain("st-selesai", "terang"),
   );
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+  expect(
+    await page.evaluate(async () =>
+      (await navigator.clipboard.readText()).replaceAll("\r\n", "\n"),
+    ),
+  ).toBe(
     "Email: salin.semua@contoh.id\nPassword: Senja-2048\nProfil: Profil 4",
   );
 
@@ -310,9 +324,11 @@ test('tombol "Salin semua" di kepala kartu Item stok menyalin satu baris per kol
   });
   await salinPassword.click();
   await expect(salinPassword).toHaveText("Tersalin");
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
-    "Senja-2048",
-  );
+  expect(
+    await page.evaluate(async () =>
+      (await navigator.clipboard.readText()).replaceAll("\r\n", "\n"),
+    ),
+  ).toBe("Senja-2048");
 });
 
 // PRD §4.1 dan §6.1: Item stok yang Terkirim dengan kolom lama disalin dengan nama kolom saat Terkirim,
@@ -335,9 +351,11 @@ test('"Salin semua" untuk Item stok Terkirim dengan kolom lama memakai nama kolo
 
   await tombolSalinSemua(page).click();
   await expect(tombolSalinSemua(page)).toHaveText("Semua tersalin");
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
-    "Username: andi01\nPIN: 4321",
-  );
+  expect(
+    await page.evaluate(async () =>
+      (await navigator.clipboard.readText()).replaceAll("\r\n", "\n"),
+    ),
+  ).toBe("Username: andi01\nPIN: 4321");
 });
 
 // PRD §11.1: lebar 360 px tanpa gulir ke samping, juga untuk nilai Item stok yang panjang.
@@ -482,7 +500,7 @@ test("Item stok yang tertaut ke Pesanan tidak pernah tampil untuk status selain 
 const DESAIN = readFileSync(
   path.resolve(__dirname, "../docs/DESIGN.md"),
   "utf8",
-);
+).replaceAll("\r\n", "\n");
 
 function warnaDesain(token: string, mode: "terang" | "gelap") {
   const cari = (nama: string) =>

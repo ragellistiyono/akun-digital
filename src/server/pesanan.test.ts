@@ -15,6 +15,9 @@ import {
   user,
   varian,
 } from "./db/schema";
+import { bacaDetailPesanan } from "./detail-pesanan";
+import type { PengirimEmail } from "./email";
+import { kirimEmailPesananSelesai } from "./email-pesanan-selesai";
 import { prosesKabarPembayaran } from "./kabar-pembayaran";
 import { bacaStokVarian, tambahItemStok } from "./item-stok";
 import { prosesKedaluwarsaPesanan } from "./kedaluwarsa-pesanan";
@@ -25,10 +28,13 @@ import {
   bacaPesananLewatTautan,
   bacaStatusPesanan,
   buatPesanan,
+  buatPesananGratis,
+  buatPesananSaldo,
 } from "./pesanan";
 import type { Qrispy } from "./qrispy";
 import { qrispySungguhan } from "./qrispy-sungguhan";
 import { qrispyTiruan } from "./qrispy-tiruan";
+import { selesaikanPesananBermasalah } from "./penyelesaian-bermasalah";
 import { ubahStatusMember } from "./status-member";
 import { sisipkanProduk } from "./uji-katalog";
 import { sisipkanMember } from "./uji-member";
@@ -216,6 +222,7 @@ describe("buatPesanan (PRD §5.1, ADR-0004)", () => {
     expect(await bacaPesananLewatTautan(hasil.tautan)).toEqual({
       nomorPesanan,
       status: "Menunggu Pembayaran",
+      jumlah: 1,
       produkId: netflix.produkId,
       namaProduk: netflix.nama,
       namaVarian: "1 Bulan",
@@ -641,7 +648,7 @@ describe("buatPesanan dengan Qrispy sungguhan (ADR-0004)", () => {
     expect((await bacaStokVarian(varianId)).stokVarian).toBe(2);
   });
 
-  // Pesan 400 diambil dari contoh batas nominal di referensi bagian 3; pesan lainnya sintetis.
+  // Qrispy bisa menolak QRIS walaupun nominalnya tidak melampaui batas toko.
   for (const [kode, pesan] of [
     [400, "Maximum QRIS amount is Rp 499,000 for security purposes."],
     [401, "Invalid API token."],
@@ -651,7 +658,7 @@ describe("buatPesanan dengan Qrispy sungguhan (ADR-0004)", () => {
     it(`HTTP ${kode} dari Qrispy: checkout gagal, tanpa Pesanan baru dan tanpa Item stok yang ditahan`, async () => {
       const produkId = await sisipkanProduk({
         nama: `Canva Pro ${akhiran()}`,
-        varian: [{ nama: "1 Tahun", hargaJual: 500000, Tersedia: 2 }],
+        varian: [{ nama: "1 Tahun", hargaJual: 499000, Tersedia: 2 }],
       });
       const [{ id: varianId }] = await db
         .select({ id: varian.id })
@@ -1054,7 +1061,7 @@ describe("bacaPesananLewatTautan (PRD §6.1, §6.2)", () => {
     const dibaca = await bacaPesananLewatTautan(hasil.tautan);
 
     expect(dibaca?.status).toBe("Selesai");
-    expect(dibaca?.itemStok).toEqual([
+    expect(dibaca?.itemStok?.[0].kolom).toEqual([
       { nama: "Email", nilai: "budi@mail.com" },
       { nama: "Password", nilai: rahasia },
       { nama: "Profil", nilai: "Profil 2" },
@@ -1091,6 +1098,208 @@ describe("bacaPesananLewatTautan (PRD §6.1, §6.2)", () => {
   );
 });
 
+describe("Pesanan dengan beberapa Item stok", () => {
+  it("QRIS menahan seluruh jumlah, menolak Pesanan yang berebut stok, dan mengirim Item stok sekali saja", async () => {
+    const varianId = await disneyPlusSatuBulan({ Tersedia: 3 });
+    const qrispy = qrispyKodeUnik123();
+    const [a, b] = await Promise.all([
+      buatPesanan({ varianId, email: emailUnik(), jumlah: 3 }, { qrispy }),
+      buatPesanan({ varianId, email: emailUnik(), jumlah: 3 }, { qrispy }),
+    ]);
+    const selesai = [a, b].find((p) => p.hasil === "dibuat");
+    if (!selesai) throw new Error("Tidak ada Pesanan yang dibuat.");
+    expect([a, b].filter((p) => p.hasil === "dibuat")).toHaveLength(1);
+    expect((await bacaStokVarian(varianId)).jumlahPerStatus.Ditahan).toBe(3);
+
+    const [disimpan] = await db
+      .select()
+      .from(pesanan)
+      .where(eq(pesanan.tautan, selesai.tautan));
+    expect(disimpan).toMatchObject({
+      jumlah: 3,
+      hargaJual: 150_000,
+      totalBayar: 150_123,
+    });
+    const kabar = {
+      qrisId: kolomQris(disimpan.qrisId),
+      nominalDiterima: 150_123,
+      waktuBayar: new Date("2026-11-27T10:00:00+07:00"),
+    };
+    const kabarGanda = await Promise.all([
+      prosesKabarPembayaran(kabar),
+      prosesKabarPembayaran(kabar),
+    ]);
+    expect(kabarGanda.map(({ hasil }) => hasil).sort()).toEqual([
+      "diproses",
+      "tidak-berubah",
+    ]);
+    const detail = await bacaPesananLewatTautan(selesai.tautan);
+    const items = detail?.itemStok ?? [];
+    expect(items).toHaveLength(3);
+    expect(new Set(items.map(({ id }) => id)).size).toBe(3);
+
+    const kirim = vi.fn<PengirimEmail["kirim"]>(async () => {});
+    await kirimEmailPesananSelesai(disimpan.id, { pengirim: { kirim } });
+    const [email] = kirim.mock.calls[0];
+    expect(email.teks).toContain("Item stok 1");
+    expect(email.teks).toContain("Item stok 2");
+    expect(email.teks).toContain("Item stok 3");
+    for (const { kolom } of items) {
+      for (const { nama, nilai } of kolom)
+        expect(email.teks).toContain(`${nama}: ${nilai}`);
+    }
+  });
+
+  it("QRIS telat tidak mengirim sebagian, dan Admin dapat mengirim seluruh jumlah setelah mengisi Item stok", async () => {
+    const varianId = await disneyPlusSatuBulan({ Tersedia: 2 });
+    const qrispy = qrispyKodeUnik123();
+    const hasil = await buatPesanan(
+      { varianId, email: emailUnik(), jumlah: 2 },
+      { qrispy },
+    );
+    if (hasil.hasil !== "dibuat") throw new Error(hasil.hasil);
+    const [disimpan] = await db
+      .select()
+      .from(pesanan)
+      .where(eq(pesanan.tautan, hasil.tautan));
+    await batalkanPesanan(hasil.tautan, { qrispy });
+    expect((await bacaStokVarian(varianId)).stokVarian).toBe(2);
+
+    const lain = await buatPesanan(
+      { varianId, email: emailUnik() },
+      { qrispy },
+    );
+    expect(lain.hasil).toBe("dibuat");
+    await prosesKabarPembayaran({
+      qrisId: kolomQris(disimpan.qrisId),
+      nominalDiterima: 100_123,
+      waktuBayar: new Date(),
+    });
+    expect(await bacaStatusPesanan(hasil.tautan)).toBe("Bermasalah");
+    const bahan = { pesananId: disimpan.id, cara: "kirim-item-stok" as const };
+    expect(await selesaikanPesananBermasalah(bahan)).toEqual({
+      hasil: "stok-kurang",
+      stokVarian: 1,
+      jumlah: 2,
+    });
+
+    const [{ produkId }] = await db
+      .select({ produkId: varian.produkId })
+      .from(varian)
+      .where(eq(varian.id, varianId));
+    expect(
+      await tambahItemStok({
+        produkId,
+        varianId,
+        nilai: [`Kode uji ${randomUUID()}`],
+      }),
+    ).toEqual({ hasil: "disimpan" });
+    expect(await selesaikanPesananBermasalah(bahan)).toEqual({
+      hasil: "diselesaikan",
+    });
+    expect((await bacaPesananLewatTautan(hasil.tautan))?.itemStok).toHaveLength(
+      2,
+    );
+  });
+
+  it("tagihan QRIS di atas batas ditolak tanpa menahan Item stok", async () => {
+    const varianId = await disneyPlusSatuBulan({ Tersedia: 10 });
+    const qrispy = qrispyKodeUnik123();
+    expect(
+      await buatPesanan(
+        { varianId, email: emailUnik(), jumlah: 10 },
+        { qrispy },
+      ),
+    ).toEqual({ hasil: "qris-melebihi-batas" });
+    expect(qrispy.buatQris).not.toHaveBeenCalled();
+    expect((await bacaStokVarian(varianId)).stokVarian).toBe(10);
+  });
+
+  it("Saldo membayar seluruh jumlah dan detail Admin menghitung Harga modal untuk seluruh Item stok", async () => {
+    const id = await sisipkanProduk({
+      nama: `Produk uji Saldo ${akhiran()}`,
+      varian: [
+        {
+          nama: "Varian A",
+          hargaJual: 50_000,
+          hargaModal: 30_000,
+          Tersedia: 3,
+        },
+      ],
+    });
+    const [{ id: varianId }] = await db
+      .select({ id: varian.id })
+      .from(varian)
+      .where(eq(varian.produkId, id));
+    const email = emailUnik();
+    await sisipkanMember({ email, password: "sandi-uji-member-123" });
+    const [{ id: idMember }] = await db
+      .update(user)
+      .set({ saldo: 175_000 })
+      .where(eq(user.email, email))
+      .returning({ id: user.id });
+    const hasil = await buatPesananSaldo({ varianId, idMember, jumlah: 3 });
+    if (hasil.hasil !== "dibuat") throw new Error(hasil.hasil);
+    const detail = await bacaPesananLewatTautan(hasil.tautan);
+    expect(detail?.rincian.totalBayar).toBe(150_000);
+    expect(detail?.itemStok).toHaveLength(3);
+    const [{ saldo }] = await db
+      .select({ saldo: user.saldo })
+      .from(user)
+      .where(eq(user.id, idMember));
+    expect(saldo).toBe(25_000);
+    const admin = await bacaDetailPesanan(detail?.nomorPesanan ?? "");
+    expect(admin?.laba).toMatchObject({
+      hargaModal: 90_000,
+      labaKotor: 60_000,
+    });
+  });
+
+  it("dua Varian Produk gratis berbagi jatah pada akhir siklus, lalu bisa diambil lagi tepat pukul 07:00 WIB", async () => {
+    const id = await sisipkanProduk({
+      nama: `Produk uji jatah ${akhiran()}`,
+      batasPerMember: 3,
+      varian: [
+        { nama: "Varian A", hargaJual: 1_000, Tersedia: 5 },
+        { nama: "Varian B", hargaJual: 2_000, Tersedia: 5 },
+      ],
+    });
+    const stok = await db
+      .select({ id: varian.id })
+      .from(varian)
+      .where(eq(varian.produkId, id));
+    const email = emailUnik();
+    await sisipkanMember({ email, password: "sandi-uji-member-123" });
+    const [{ id: idMember }] = await db
+      .select({ id: user.id })
+      .from(user)
+      .where(eq(user.email, email));
+
+    const sebelumReset = () => new Date("2026-11-27T06:59:59.999+07:00");
+    const ambil = (varianId: string) =>
+      buatPesananGratis(
+        { varianId, idMember, jumlah: 2 },
+        { sekarang: sebelumReset },
+      );
+    const bersamaan = await Promise.all([ambil(stok[0].id), ambil(stok[1].id)]);
+    expect(bersamaan.filter((p) => p.hasil === "dibuat")).toHaveLength(1);
+    expect(bersamaan).toContainEqual(
+      expect.objectContaining({ hasil: "jatah-kurang", sisaJatah: 1 }),
+    );
+
+    const setelahReset = await buatPesananGratis(
+      { varianId: stok[0].id, idMember, jumlah: 3 },
+      {
+        sekarang: () => new Date("2026-11-27T07:00:00+07:00"),
+      },
+    );
+    if (setelahReset.hasil !== "dibuat") throw new Error(setelahReset.hasil);
+    const detail = await bacaPesananLewatTautan(setelahReset.tautan);
+    expect(detail?.itemStok).toHaveLength(3);
+    expect(detail?.rincian.totalBayar).toBe(0);
+  });
+});
+
 describe("bacaCheckout", () => {
   it("Netflix Premium 3 Bulan: Harga jual Rp 135.000 dan Perkiraan bayar Rp 135.000 + Kode unik", async () => {
     const netflix = await netflixPremium();
@@ -1100,6 +1309,8 @@ describe("bacaCheckout", () => {
       namaProduk: netflix.nama,
       namaVarian: "3 Bulan",
       hargaJual: 135000,
+      jumlah: 1,
+      stokVarian: 4,
       perkiraanBayar: 135000,
       // Bukan Produk gratis (PRD §16.1).
       gratis: false,
@@ -1132,6 +1343,7 @@ describe("bacaCheckout", () => {
       status: "Selesai",
       email,
       metode: "Gratis",
+      waktuBayar: new Date(),
       rincian: { hargaJual: 0, potonganVoucher: 0, kodeUnik: 0, totalBayar: 0 },
     });
 

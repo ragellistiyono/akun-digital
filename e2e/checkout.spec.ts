@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
 
-import { expect, test, type Page } from "@playwright/test";
+import {
+  expect,
+  test,
+  type Page,
+  konteksTanpaPengumuman,
+} from "./perlengkapan-toko";
 import { and, eq } from "drizzle-orm";
 
 // Bahan test bersama. DATABASE_URL berasal dari .env.ci yang dimuat playwright.config.ts, jadi data ini
@@ -131,7 +136,7 @@ test("checkout Netflix Premium 1 Bulan membuat satu Pesanan Menunggu Pembayaran,
   await tombolUtama(page).click();
 
   const satuBulan = await idVarian(produk.netflix, "1 Bulan");
-  await expect(page).toHaveURL(`/checkout?varianId=${satuBulan}`);
+  await expect(page).toHaveURL(`/checkout?varianId=${satuBulan}&jumlah=1`);
   const isi = page.getByRole("main");
   await expect(isi).toContainText(`${NAMA.netflix} · 1 Bulan`);
   await bayar(page, email);
@@ -219,7 +224,7 @@ test("setelah checkout, Stok Varian di Halaman Produk berkurang satu, juga bila 
   await tombolUtama(page).click();
   await bayar(page, emailUnik());
 
-  const browserLain = await browser.newContext({ baseURL });
+  const browserLain = await konteksTanpaPengumuman(browser, { baseURL });
   try {
     const halamanLain = await browserLain.newPage();
     await halamanLain.goto(`/produk/${id}`);
@@ -472,7 +477,7 @@ test("Varian yang stoknya habis setelah form checkout dibuka ditolak dengan pesa
   });
   await bukaCheckout(page, id);
   // Selagi form ini terbuka, Pembeli lain di browser lain checkout dan menahan Item stok terakhir.
-  const browserLain = await browser.newContext({ baseURL });
+  const browserLain = await konteksTanpaPengumuman(browser, { baseURL });
   try {
     const halamanLain = await browserLain.newPage();
     await bukaCheckout(halamanLain, id);

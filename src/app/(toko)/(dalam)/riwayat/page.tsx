@@ -67,6 +67,7 @@ async function RiwayatPesananMember({ emailMember }: { emailMember: string }) {
             </span>
             <span className="min-w-0 basis-full leading-snug [overflow-wrap:anywhere]">
               {satu.namaProduk} · {satu.namaVarian}
+              {satu.jumlah > 1 && ` · ${satu.jumlah} Item stok`}
             </span>
             <span className="min-w-0 basis-full text-[15px] font-bold text-pensil-redup">
               <span className="font-mono text-[13px]">{satu.nomorPesanan}</span>

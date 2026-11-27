@@ -186,7 +186,7 @@ describe("hapusProduk", () => {
     });
   });
 
-  it("Produk dihapus saat checkout sudah lolos pemeriksaan stok dan menunggu QRIS: checkout ditolak karena stok habis, tanpa Pesanan, dan QRIS-nya dibatalkan", async () => {
+  it("Produk dihapus saat checkout sudah lolos pemeriksaan stok dan menunggu QRIS: checkout ditolak karena Produk tidak dijual, tanpa Pesanan, dan QRIS-nya dibatalkan", async () => {
     const { produkId, satuBulan, tigaBulan } = await netflixPremium();
     const email = `budi-${randomUUID()}@example.test`;
     let hapus: ReturnType<typeof hapusProduk> | undefined;
@@ -209,7 +209,7 @@ describe("hapusProduk", () => {
 
     expect(
       await buatPesanan({ varianId: satuBulan, email }, { qrispy }),
-    ).toEqual({ hasil: "stok-habis" });
+    ).toEqual({ hasil: "tidak-dijual" });
 
     expect(await hapus).toEqual({ hasil: "dihapus" });
     expect(qrispy.batalkanQris).toHaveBeenCalledOnce();

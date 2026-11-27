@@ -5,7 +5,7 @@ import {
   test,
   type APIRequestContext,
   type Page,
-} from "@playwright/test";
+} from "./perlengkapan-toko";
 import { eq, sql } from "drizzle-orm";
 
 import { db } from "../src/server/db";

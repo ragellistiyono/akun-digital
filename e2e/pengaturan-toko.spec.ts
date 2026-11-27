@@ -6,7 +6,8 @@ import {
   test,
   type APIRequestContext,
   type Page,
-} from "@playwright/test";
+  konteksTanpaPengumuman,
+} from "./perlengkapan-toko";
 import { and, eq } from "drizzle-orm";
 
 // Bahan test katalog dan Pesanan. DATABASE_URL dari .env.ci yang dimuat playwright.config.ts, jadi Produk
@@ -352,7 +353,7 @@ test("checkout Varian yang stoknya habis ditolak dengan pesan stok habis tanpa t
     .where(eq(varian.produkId, produkId));
   await page.goto(`/checkout?varianId=${varianId}`);
   // Selagi form ini terbuka, Pembeli lain di browser lain checkout dan menahan Item stok terakhir.
-  const browserLain = await browser.newContext({ baseURL });
+  const browserLain = await konteksTanpaPengumuman(browser, { baseURL });
   try {
     await checkoutSebagaiTamu(
       await browserLain.newPage(),

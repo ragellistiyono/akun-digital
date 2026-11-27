@@ -7,7 +7,7 @@ import {
   type APIRequestContext,
   type Locator,
   type Page,
-} from "@playwright/test";
+} from "./perlengkapan-toko";
 
 // Layar pembuka iPhone (T66, PRD §11.4 ▶ Keputusan 2026-11-18, UAT-K4). Nilai yang diharapkan diambil
 // dari issue #195. Warna dan bilah status mengikuti PRD §11.4 ▶ Keputusan 2026-11-20: latar `kertas`

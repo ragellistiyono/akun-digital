@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./perlengkapan-toko";
 import { eq } from "drizzle-orm";
 
 import { db } from "../src/server/db";

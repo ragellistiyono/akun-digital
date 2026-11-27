@@ -3,12 +3,14 @@ import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { z } from "zod";
 
+import { JUMLAH_PESANAN_MINIMUM } from "@/domain/jumlah-pesanan";
 import { bacaSesiMember } from "@/server/auth/sesi-member";
 import { bacaCheckout } from "@/server/pesanan";
 
 import { AjakanProdukGratis } from "./_components/ajakan-produk-gratis";
 import { FormAmbilGratis } from "./_components/form-ambil-gratis";
 import { FormCheckout } from "./_components/form-checkout";
+import { JumlahForm } from "./jumlah-form";
 
 // Form checkout (PRD §5.2) untuk Varian yang dipilih di Halaman Produk (`/checkout?varianId=…`). Varian
 // yang tidak bisa dibeli (PRD §3.7) menampilkan halaman tidak ditemukan. Bila Member sedang login,
@@ -32,10 +34,14 @@ export default async function HalamanCheckout({
   const varianId = z.uuid().safeParse(parameter.varianId);
   if (!varianId.success) notFound();
   const kodeVoucher = z.string().catch("").parse(parameter.kodeVoucher);
+  const jumlah = JumlahForm.catch(JUMLAH_PESANAN_MINIMUM).parse(
+    parameter.jumlah,
+  );
 
   const sesiMember = await bacaSesiMember(await headers());
   const checkout = await bacaCheckout(varianId.data, {
     idMember: sesiMember?.user.id ?? null,
+    jumlah,
   });
   if (!checkout) notFound();
 
@@ -54,6 +60,7 @@ export default async function HalamanCheckout({
             varianId={checkout.varianId}
             namaProduk={checkout.namaProduk}
             namaVarian={checkout.namaVarian}
+            jumlah={checkout.jumlah}
           />
         )
       ) : (

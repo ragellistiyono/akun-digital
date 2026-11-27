@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./perlengkapan-toko";
 import { eq } from "drizzle-orm";
 
 // DATABASE_URL berasal dari .env.ci yang dimuat playwright.config.ts, jadi data dan pekerjaan latar ini

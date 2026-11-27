@@ -1,7 +1,13 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import {
+  expect,
+  test,
+  type Locator,
+  type Page,
+  konteksTanpaPengumuman,
+} from "./perlengkapan-toko";
 import { eq } from "drizzle-orm";
 
 // DATABASE_URL dan ITEM_STOK_KEY berasal dari .env.ci yang dimuat playwright.config.ts, jadi data ini masuk
@@ -140,7 +146,7 @@ test("daftar Item stok menampilkan Item stok Tersedia, Ditahan dengan Nomor Pesa
   const nomorPenerima = await pesananSelesai(varianId, terkirim);
 
   // Langkah 1: Pembeli memulai checkout dengan Email A tanpa membayar, jadi satu Item stok Ditahan (PRD §5.3).
-  const pembeli = await (await browser.newContext()).newPage();
+  const pembeli = await (await konteksTanpaPengumuman(browser)).newPage();
   const emailA = `email-a-${randomUUID()}@example.test`;
   await pembeli.goto(`/produk/${produkId}`);
   await pembeli.getByRole("button", { name: /^Beli/ }).click();

@@ -106,7 +106,10 @@ function ProdukDanVarian({ pesanan }: { pesanan: PesananDibaca }) {
       <span className="font-spidol text-[20px] font-bold">
         {pesanan.namaProduk}
       </span>{" "}
-      <span className="text-pensil-redup">· {pesanan.namaVarian}</span>
+      <span className="text-pensil-redup">
+        · {pesanan.namaVarian}
+        {pesanan.jumlah > 1 && ` · ${pesanan.jumlah} Item stok`}
+      </span>
     </p>
   );
 }
@@ -263,7 +266,7 @@ function HalamanPesanan({
           </p>
         </div>
       )}
-      {pesanan.itemStok && <BlokItemStok kolom={pesanan.itemStok} />}
+      {pesanan.itemStok && <BlokItemStok daftar={pesanan.itemStok} />}
       {ajakan && (
         <AjakanDiBawahItemStok
           ajakan={ajakan.ajakan}

@@ -283,6 +283,7 @@ describe("checkout (PRD §5.2)", () => {
     expect(keadaan).toEqual({
       email,
       kodeVoucher: "",
+      stokVarian: 0,
       galat: {
         checkout:
           "Stok Varian ini sudah habis, jadi Pesanan tidak dibuat. Pilih Varian lain, atau Produk lain di Beranda.",
@@ -594,6 +595,7 @@ describe("checkout dengan email yang masih punya Pesanan Menunggu Pembayaran (PR
       expect(keadaan).toEqual({
         email: emailLain,
         kodeVoucher: "",
+        stokVarian: 0,
         galat: {
           checkout:
             "Stok Varian ini sudah habis, jadi Pesanan tidak dibuat. Pilih Varian lain, atau Produk lain di Beranda.",

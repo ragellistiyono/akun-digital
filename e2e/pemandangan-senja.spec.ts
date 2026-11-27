@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./perlengkapan-toko";
 
 const HALAMAN_DALAM = ["/kategori", "/riwayat", "/akun"];
 

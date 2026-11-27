@@ -225,6 +225,13 @@
       "when": 1795393963125,
       "tag": "0031_produk_gratis",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1795776390592,
+      "tag": "0032_jumlah_pesanan",
+      "breakpoints": true
     }
   ]
 }

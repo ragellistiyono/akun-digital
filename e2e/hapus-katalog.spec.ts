@@ -3,7 +3,12 @@ import { randomUUID } from "node:crypto";
 import { access, mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import { expect, test, type Page } from "@playwright/test";
+import {
+  expect,
+  test,
+  type Page,
+  konteksTanpaPengumuman,
+} from "./perlengkapan-toko";
 import { eq } from "drizzle-orm";
 
 // Bahan test bersama. DATABASE_URL, UPLOAD_DIR, dan ITEM_STOK_KEY berasal dari .env.ci yang dimuat
@@ -242,7 +247,7 @@ test("UAT-C6 langkah 2 dan 3: Netflix Premium yang dinonaktifkan hilang dari kat
   browser,
 }) => {
   test.slow();
-  const tamu = await (await browser.newContext()).newPage();
+  const tamu = await (await konteksTanpaPengumuman(browser)).newPage();
   const cariNetflix = `/?q=${encodeURIComponent(NAMA.netflix)}`;
   const hasilCari = tamu.getByRole("region", {
     name: "Hasil pencarian",

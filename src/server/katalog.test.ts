@@ -493,6 +493,7 @@ describe("bacaHalamanProduk", () => {
       pilihanVarian: true,
       gratis: false,
       keteranganGratis: null,
+      batasPerMember: null,
       varian: [
         {
           id: expect.any(String),
@@ -529,7 +530,7 @@ describe("bacaHalamanProduk", () => {
     expect(await bacaHalamanProduk(id)).toMatchObject({
       pilihanVarian: false,
       gratis: true,
-      keteranganGratis: "Gratis khusus Member, maksimal 2 per Member",
+      keteranganGratis: "Gratis khusus Member, maksimal 2 per Member per hari",
       varian: [
         {
           nama: "Akun Baru",

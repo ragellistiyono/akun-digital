@@ -7,15 +7,29 @@ import {
   hasilAmbilGratis,
   keteranganProdukGratis,
   periksaBatasPerMember,
+  periodeJatahHarian,
   sisaJatah,
 } from "./produk-gratis";
 
 type KasusGolden = (typeof golden.kasus)[number];
+const PESAN_HABIS =
+  "Batas pengambilan akun gratis hari ini sudah habis (expired). Silakan tunggu reset berikutnya pada jam 07:00 WIB.";
+
+const periode = {
+  mulai: new Date("2026-11-27T00:00:00Z"),
+  sebelum: new Date("2026-11-28T00:00:00Z"),
+};
 
 /** Input golden dengan Metode sebagai tipe Metode. */
 const inputGolden = ({ pesanan, ...lainnya }: KasusGolden["input"]) => ({
   ...lainnya,
-  pesanan: pesanan.map((p) => ({ ...p, metode: p.metode as Metode })),
+  periode,
+  pesanan: pesanan.map((p) => ({
+    ...p,
+    metode: p.metode as Metode,
+    jumlah: 1,
+    waktuBayar: new Date("2026-11-27T10:00:00+07:00"),
+  })),
 });
 
 // PRD §16.2, §16.3: jatah terpakai, Sisa jatah, dan pesan jatah habis seorang Member untuk satu Produk gratis.
@@ -26,10 +40,13 @@ describe("sisaJatah", () => {
     expect({
       jatahTerpakai: hasil.jatahTerpakai,
       sisaJatah: hasil.sisaJatah,
-      bolehAmbil: hasil.bolehAmbil,
+      bolehAmbil: hasil.sisaJatah > 0,
       teksJatah: hasil.teksJatah,
       pesanJatahHabis: hasil.pesanJatahHabis,
-    }).toEqual(output);
+    }).toEqual({
+      ...output,
+      pesanJatahHabis: output.bolehAmbil ? null : PESAN_HABIS,
+    });
   });
 
   it("membawa Batas per Member dan Pesanan gratis yang dihitung sebagai bahan hitungnya", () => {
@@ -50,15 +67,93 @@ describe("sisaJatah", () => {
   });
 });
 
+describe("periodeJatahHarian", () => {
+  it.each([
+    [
+      "2026-11-27T06:59:00+07:00",
+      "2026-11-26T00:00:00.000Z",
+      "2026-11-27T00:00:00.000Z",
+    ],
+    [
+      "2026-11-27T06:59:59.999+07:00",
+      "2026-11-26T00:00:00.000Z",
+      "2026-11-27T00:00:00.000Z",
+    ],
+    [
+      "2026-11-27T07:00:00+07:00",
+      "2026-11-27T00:00:00.000Z",
+      "2026-11-28T00:00:00.000Z",
+    ],
+    [
+      "2026-12-01T00:00:00+07:00",
+      "2026-11-30T00:00:00.000Z",
+      "2026-12-01T00:00:00.000Z",
+    ],
+    [
+      "2027-01-01T06:00:00+07:00",
+      "2026-12-31T00:00:00.000Z",
+      "2027-01-01T00:00:00.000Z",
+    ],
+  ])("menentukan siklus pada %s", (waktu, mulai, sebelum) => {
+    expect(periodeJatahHarian(new Date(waktu))).toEqual({
+      mulai: new Date(mulai),
+      sebelum: new Date(sebelum),
+    });
+  });
+});
+
+it("menghitung 5 Item stok dari dua Varian dalam siklus aktif, bukan jumlah Pesanan", () => {
+  const milikMember = {
+    produk: "uji",
+    email: "MEMBER@example.test",
+    metode: "Gratis" as const,
+  };
+  const hasil = sisaJatah({
+    produk: "uji",
+    emailMember: "member@example.test",
+    batasPerMember: 15,
+    periode,
+    pesanan: [
+      {
+        ...milikMember,
+        varian: "A",
+        jumlah: 2,
+        waktuBayar: new Date("2026-11-27T07:00:00+07:00"),
+      },
+      {
+        ...milikMember,
+        varian: "B",
+        jumlah: 3,
+        waktuBayar: new Date("2026-11-28T06:59:59.999+07:00"),
+      },
+      {
+        ...milikMember,
+        varian: "A",
+        jumlah: 15,
+        waktuBayar: new Date("2026-11-27T06:59:59.999+07:00"),
+      },
+      {
+        ...milikMember,
+        varian: "B",
+        jumlah: 15,
+        waktuBayar: new Date("2026-11-28T07:00:00+07:00"),
+      },
+    ],
+  });
+  expect(hasil).toMatchObject({
+    jatahTerpakai: 5,
+    sisaJatah: 10,
+    resetBerikutnya: periode.sebelum,
+  });
+  expect(hasil.dihitung.map(({ varian }) => varian)).toEqual(["A", "B"]);
+});
+
 // PRD §16.3: pemeriksaan "Ambil gratis" berjalan berurutan, dan pemeriksaan pertama yang menolak menentukan hasilnya.
 describe("hasilAmbilGratis", () => {
   const varian = { id: "akun-baru", gratis: true };
   const pesananMenunggu = { tautan: "pesanan-budi" };
-  const jatahHabis = {
-    bolehAmbil: false,
-    pesanJatahHabis: "Anda sudah mengambil 2 dari batas 2 untuk Produk ini.",
-  };
-  const jatahAda = { bolehAmbil: true, pesanJatahHabis: null };
+  const jatahHabis = { sisaJatah: 0 };
+  const jatahAda = { sisaJatah: 2 };
   /** Member yang login dengan Pesanan menunggu dan jatah habis: langkah 4 dan 6 sama-sama menolak. */
   const memberSemuaMenolak = {
     batasPesananMenunggu: { boleh: false as const, pesananMenunggu },
@@ -73,6 +168,44 @@ describe("hasilAmbilGratis", () => {
         stokVarian: 1,
       }),
     ).toEqual({ hasil: "boleh", varianDijual: varian });
+  });
+
+  it("jumlah tepat menghabiskan Stok Varian dan Sisa jatah diterima", () => {
+    expect(
+      hasilAmbilGratis({
+        varianDijual: varian,
+        member: { batasPesananMenunggu: { boleh: true }, jatah: jatahAda },
+        stokVarian: 2,
+        jumlah: 2,
+      }),
+    ).toEqual({ hasil: "boleh", varianDijual: varian });
+  });
+
+  it("menolak jumlah yang melebihi Stok Varian meski jatah cukup", () => {
+    expect(
+      hasilAmbilGratis({
+        varianDijual: varian,
+        member: { batasPesananMenunggu: { boleh: true }, jatah: jatahAda },
+        stokVarian: 1,
+        jumlah: 2,
+      }),
+    ).toEqual({ hasil: "stok-kurang", stokVarian: 1 });
+  });
+
+  it("menolak jumlah yang melebihi Sisa jatah meski Stok Varian cukup", () => {
+    expect(
+      hasilAmbilGratis({
+        varianDijual: varian,
+        member: { batasPesananMenunggu: { boleh: true }, jatah: jatahAda },
+        stokVarian: 5,
+        jumlah: 3,
+      }),
+    ).toEqual({
+      hasil: "jatah-kurang",
+      sisaJatah: 2,
+      pesan:
+        "Sisa jatah hari ini 2 Item stok. Kurangi jumlah atau coba kembali setelah reset pukul 07:00 WIB.",
+    });
   });
 
   it("langkah 1: Produk atau Varian yang tidak dijual ditolak lebih dulu dari semua langkah lain", () => {
@@ -136,7 +269,8 @@ describe("hasilAmbilGratis", () => {
       }),
     ).toEqual({
       hasil: "jatah-habis",
-      pesan: "Anda sudah mengambil 2 dari batas 2 untuk Produk ini.",
+      pesan: PESAN_HABIS,
+      sisaJatah: 0,
     });
   });
 });
@@ -153,13 +287,13 @@ describe("periksaBatasPerMember", () => {
 describe("keteranganProdukGratis", () => {
   it("contoh PRD: Batas per Member 5", () => {
     expect(keteranganProdukGratis({ batasPerMember: 5 })).toBe(
-      "Gratis khusus Member, maksimal 5 per Member",
+      "Gratis khusus Member, maksimal 5 per Member per hari",
     );
   });
 
   it("UAT-P1: Batas per Member 2", () => {
     expect(keteranganProdukGratis({ batasPerMember: 2 })).toBe(
-      "Gratis khusus Member, maksimal 2 per Member",
+      "Gratis khusus Member, maksimal 2 per Member per hari",
     );
   });
 });

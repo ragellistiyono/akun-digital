@@ -7,6 +7,7 @@ import { useActionState, useState } from "react";
 import {
   BATAS_PER_MEMBER_MAKSIMUM,
   BATAS_PER_MEMBER_MINIMUM,
+  PUKUL_RESET_JATAH,
 } from "@/domain/produk-gratis";
 
 import { IsianTeks, KotakCentang } from "../../_components/isian-form";
@@ -297,7 +298,7 @@ export function FormProduk({
           label="Batas per Member"
           nilaiAwal={keadaan.batasPerMember}
           galat={galat?.batasPerMember}
-          bantuan={`Jumlah Pesanan gratis terbanyak untuk satu Member, dari semua Varian Produk ini. Angka ${BATAS_PER_MEMBER_MINIMUM} sampai ${BATAS_PER_MEMBER_MAKSIMUM}, misalnya 5. Hanya dipakai bila Produk gratis dicentang.`}
+          bantuan={`Jumlah maksimal Item stok gratis per hari untuk satu Member, dari semua Varian Produk ini. Jatah direset setiap pukul ${PUKUL_RESET_JATAH}. Angka ${BATAS_PER_MEMBER_MINIMUM} sampai ${BATAS_PER_MEMBER_MAKSIMUM}, misalnya 5. Hanya dipakai bila Produk gratis dicentang.`}
           inputMode="numeric"
         />
       </div>

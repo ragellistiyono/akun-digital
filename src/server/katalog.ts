@@ -252,6 +252,7 @@ export type HalamanProduk = {
    * gratis (PRD §16.4).
    */
   keteranganGratis: string | null;
+  batasPerMember: number | null;
   /** Varian aktif, urut dari Harga jual termurah, lalu nama. */
   varian: VarianHalamanProduk[];
 };
@@ -299,6 +300,7 @@ export async function bacaHalamanProduk(
     pilihanVarian: isi.pilihanVarian,
     gratis: p.gratis,
     keteranganGratis,
+    batasPerMember: p.batasPerMember,
     varian: isi.varian.map((v) => ({
       id: v.id,
       nama: v.nama,

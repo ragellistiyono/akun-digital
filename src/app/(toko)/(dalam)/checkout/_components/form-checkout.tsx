@@ -4,13 +4,24 @@ import { Check } from "lucide-react";
 import Link from "next/link";
 import { useActionState, useRef, useState, useTransition } from "react";
 
-import type { BayarSaldo, Metode } from "@/domain/bayar-saldo";
+import { bayarSaldo, type BayarSaldo, type Metode } from "@/domain/bayar-saldo";
+import {
+  batasiJumlahPesanan,
+  hargaPerItemStok,
+  hargaPesanan,
+} from "@/domain/jumlah-pesanan";
 import { kodeBaku } from "@/domain/kode-voucher";
+import {
+  NOMINAL_QRIS_MAKSIMUM,
+  nominalTagihanQris,
+  tagihanQrisDalamBatas,
+} from "@/domain/total-bayar";
 import { rupiah } from "@/lib/rupiah";
 import { cn } from "@/lib/utils";
 import type { bacaCheckout } from "@/server/pesanan";
 
 import { BilahLekat } from "../../../_components/bilah-lekat";
+import { PemilihJumlah } from "../../../_components/pemilih-jumlah";
 import { PesanGalat } from "../../../_components/pesan-galat";
 import { RincianNominal } from "../../../_components/rincian-nominal";
 import { TombolWhatsApp } from "../../../_components/tombol-whatsapp";
@@ -59,11 +70,13 @@ function PilihanMetode({
   metode,
   pilih,
   alamatMasuk,
+  qrisTersedia,
 }: {
   saldo: BayarSaldo | null;
   metode: Metode;
   pilih: (metode: Metode) => void;
   alamatMasuk: string;
+  qrisTersedia: boolean;
 }) {
   const pilihan: { nilai: Metode; label: string; bisaDipilih: boolean }[] = [
     {
@@ -71,7 +84,7 @@ function PilihanMetode({
       label: saldo ? `Saldo (${rupiah(saldo.saldo)})` : "Saldo",
       bisaDipilih: saldo?.saldoCukup ?? false,
     },
-    { nilai: "QRIS", label: "QRIS", bisaDipilih: true },
+    { nilai: "QRIS", label: "QRIS", bisaDipilih: qrisTersedia },
   ];
   return (
     <div className="flex flex-col gap-2">
@@ -107,6 +120,12 @@ function PilihanMetode({
                 {label}
               </span>
             </label>
+            {nilai === "QRIS" && !bisaDipilih && (
+              <p className="text-[16px] text-pensil-redup">
+                QRIS hanya bisa dibuat hingga {rupiah(NOMINAL_QRIS_MAKSIMUM)}{" "}
+                sebelum Kode unik. Kurangi jumlah atau bayar dengan Saldo.
+              </p>
+            )}
             {nilai === "Saldo" && !bisaDipilih && (
               <p className="text-[16px] text-pensil-redup">
                 {saldo ? (
@@ -149,6 +168,7 @@ function PilihanMetode({
 type PakaiVoucher = {
   /** Kode di isian saat "Pakai" ditekan, belum dibakukan. */
   kode: string;
+  jumlah: number;
   hasil: HasilPakaiVoucher;
   keadaan: KeadaanFormCheckout;
 };
@@ -197,9 +217,13 @@ export function FormCheckout({
   >(aksiCheckout, { email: emailMember ?? "", kodeVoucher });
   const galatEmail = keadaan.galat?.email;
   const galatCheckout = keadaan.galat?.checkout;
+  const maksimum = keadaan.stokVarian ?? checkout.stokVarian;
+  const [jumlahPilihan, setJumlah] = useState(checkout.jumlah);
+  const jumlah = batasiJumlahPesanan(jumlahPilihan, maksimum);
 
   const isianEmail = useRef<HTMLInputElement>(null);
   const isianKode = useRef<HTMLInputElement>(null);
+  const permintaanVoucher = useRef(0);
   const [pakai, setPakai] = useState<PakaiVoucher | null>(null);
   const [sedangMemeriksa, mulaiMemeriksa] = useTransition();
 
@@ -207,18 +231,33 @@ export function FormCheckout({
   // Galat checkout lain tidak, karena kode voucher-nya tidak berubah.
   const pakaiLebihBaru = pakai !== null && pakai.keadaan === keadaan;
   const hasilPakai =
-    pakai && (pakaiLebihBaru || !keadaan.galat?.kodeVoucher)
+    pakai &&
+    pakai.jumlah === jumlah &&
+    (pakaiLebihBaru || !keadaan.galat?.kodeVoucher)
       ? pakai.hasil
       : null;
   const voucherDipakai = hasilPakai?.diterima ? hasilPakai : null;
 
   const [metodeDitekan, setMetodeDitekan] = useState<Metode | null>(null);
-  const saldo = voucherDipakai ? voucherDipakai.saldo : checkout.saldo;
+  const hargaJual =
+    voucherDipakai?.hargaJual ?? hargaPesanan(checkout.hargaJual, jumlah);
+  const potonganVoucher = voucherDipakai?.potonganVoucher ?? 0;
+  const { nominal: perkiraanBayar } = nominalTagihanQris({
+    hargaJual,
+    potonganVoucher,
+  });
+  const saldoMember = (voucherDipakai ? voucherDipakai.saldo : checkout.saldo)
+    ?.saldo;
+  const saldo =
+    saldoMember === undefined
+      ? null
+      : bayarSaldo({ saldo: saldoMember, hargaJual, potonganVoucher });
+  const qrisTersedia = tagihanQrisDalamBatas(perkiraanBayar);
   const metode: Metode =
     saldo === null || !saldo.saldoCukup
       ? "QRIS"
       : (metodeDitekan ?? saldo.pilihanAwal);
-  const bayarSaldo = metode === "Saldo" ? saldo : null;
+  const rincianSaldo = metode === "Saldo" ? saldo : null;
   const penolakanVoucher =
     !pakaiLebihBaru && keadaan.galat?.kodeVoucher
       ? {
@@ -232,6 +271,7 @@ export function FormCheckout({
   // Kode voucher dibawa dalam bentuk bakunya (PRD §8.1), seperti yang tampil di isiannya.
   const alamatKembali = `/checkout?${new URLSearchParams({
     varianId: checkout.varianId,
+    ...(jumlah > 1 && { jumlah: String(jumlah) }),
     ...(penolakanVoucher && {
       kodeVoucher: kodeBaku(penolakanVoucher.kode),
     }),
@@ -242,9 +282,10 @@ export function FormCheckout({
    * Tombol "Pakai" memeriksa kode di isian dengan email yang sedang diisi (PRD §8.7 ▶ Keputusan 2026-11-17). Isian
    * kode yang kosong menghapus hasil "Pakai" sebelumnya tanpa pemeriksaan.
    */
-  function pakaiVoucher() {
+  function pakaiVoucher(jumlahDiperiksa: number) {
+    const permintaan = ++permintaanVoucher.current;
     const kode = isianKode.current?.value.trim() ?? "";
-    if (kode === "") {
+    if (kode === "" || jumlahDiperiksa === 0) {
       setPakai(null);
       return;
     }
@@ -253,11 +294,28 @@ export function FormCheckout({
     mulaiMemeriksa(async () => {
       const hasil = await aksiPakaiVoucher({
         varianId: checkout.varianId,
+        jumlah: jumlahDiperiksa,
         kode,
         email,
       });
-      setPakai({ kode, hasil, keadaan: keadaanSaatDitekan });
+      if (permintaan === permintaanVoucher.current) {
+        setPakai({
+          kode,
+          jumlah: jumlahDiperiksa,
+          hasil,
+          keadaan: keadaanSaatDitekan,
+        });
+      }
     });
+  }
+
+  function ubahJumlah(baru: number) {
+    if (baru === jumlah) return;
+    setJumlah(baru);
+    if (hasilPakai || sedangMemeriksa) {
+      setPakai(null);
+      pakaiVoucher(baru);
+    }
   }
 
   return (
@@ -271,6 +329,8 @@ export function FormCheckout({
           </span>{" "}
           <span className="text-pensil-redup">· {checkout.namaVarian}</span>
         </p>
+
+        <PemilihJumlah jumlah={jumlah} maksimum={maksimum} ubah={ubahJumlah} />
 
         <div className="flex flex-col gap-2">
           <label htmlFor="email" className={KELAS_LABEL}>
@@ -314,7 +374,10 @@ export function FormCheckout({
               spellCheck={false}
               defaultValue={keadaan.kodeVoucher}
               // Hasil "Pakai" hanya berlaku untuk kode yang diperiksa, jadi hilang begitu kodenya diubah.
-              onChange={() => setPakai(null)}
+              onChange={() => {
+                permintaanVoucher.current++;
+                setPakai(null);
+              }}
               aria-invalid={penolakanVoucher ? true : undefined}
               aria-describedby={
                 penolakanVoucher || voucherDipakai
@@ -325,8 +388,8 @@ export function FormCheckout({
             />
             <button
               type="button"
-              onClick={pakaiVoucher}
-              disabled={sedangMemeriksa}
+              onClick={() => pakaiVoucher(jumlah)}
+              disabled={sedangMemeriksa || maksimum === 0}
               // Setinggi isian di sebelahnya (52 px), dengan bingkai 2 px yang sama tebalnya.
               className="tombol tombol-kedua tombol-kecil min-h-[52px] shrink-0 px-5 disabled:cursor-wait"
             >
@@ -373,16 +436,27 @@ export function FormCheckout({
           metode={metode}
           pilih={setMetodeDitekan}
           alamatMasuk={alamatMasuk}
+          qrisTersedia={qrisTersedia}
         />
       </div>
 
       <div className="min-w-0 lebar:sticky lebar:top-24">
-        <section aria-label="Rincian pembayaran" className={PANEL}>
+        <section
+          aria-label="Rincian pembayaran"
+          aria-live="polite"
+          className={PANEL}
+        >
+          {jumlah > 1 && (
+            <p className="mb-3 tabular-nums text-pensil-redup">
+              {rupiah(hargaPerItemStok(hargaJual, jumlah))} × {jumlah} ={" "}
+              {rupiah(hargaJual)}
+            </p>
+          )}
           <RincianNominal
             baris={[
               {
                 label: "Harga jual",
-                nilai: rupiah(voucherDipakai?.hargaJual ?? checkout.hargaJual),
+                nilai: rupiah(hargaJual),
               },
               voucherDipakai
                 ? {
@@ -390,7 +464,7 @@ export function FormCheckout({
                     nilai: `− ${rupiah(voucherDipakai.potonganVoucher)}`,
                   }
                 : { label: "Potongan voucher", nilai: rupiah(0) },
-              ...(bayarSaldo
+              ...(rincianSaldo
                 ? []
                 : [
                     {
@@ -401,10 +475,10 @@ export function FormCheckout({
                   ]),
             ]}
             total={
-              bayarSaldo
+              rincianSaldo
                 ? {
                     label: "Total bayar",
-                    nilai: rupiah(bayarSaldo.harusDibayar),
+                    nilai: rupiah(rincianSaldo.harusDibayar),
                   }
                 : {
                     label: "Perkiraan bayar",
@@ -412,10 +486,7 @@ export function FormCheckout({
                     nilai: (
                       <span className="whitespace-normal">
                         <span className="whitespace-nowrap">
-                          {rupiah(
-                            voucherDipakai?.perkiraanBayar ??
-                              checkout.perkiraanBayar,
-                          )}
+                          {rupiah(perkiraanBayar)}
                         </span>{" "}
                         <span className="whitespace-nowrap">+ Kode unik</span>
                       </span>
@@ -432,6 +503,11 @@ export function FormCheckout({
           .
         </p>
         {galatCheckout && <PesanGalat pesan={galatCheckout} className="mt-4" />}
+        {!galatCheckout && maksimum === 0 && (
+          <p className="mt-4 text-aksi">
+            Stok Varian ini habis. Pilih Varian lain.
+          </p>
+        )}
         {keadaan.nomorWhatsapp && (
           <div className="mt-4 flex flex-col">
             <TombolWhatsApp nomor={keadaan.nomorWhatsapp}>
@@ -440,11 +516,20 @@ export function FormCheckout({
           </div>
         )}
         <BilahLekat>
-          <button type="submit" disabled={sedangMemproses} className="tombol">
-            {bayarSaldo
+          <button
+            type="submit"
+            disabled={
+              sedangMemproses ||
+              sedangMemeriksa ||
+              maksimum === 0 ||
+              (metode === "QRIS" && !qrisTersedia)
+            }
+            className="tombol"
+          >
+            {rincianSaldo
               ? sedangMemproses
                 ? "Membayar…"
-                : `Bayar ${rupiah(bayarSaldo.harusDibayar)} dengan saldo`
+                : `Bayar ${rupiah(rincianSaldo.harusDibayar)} dengan saldo`
               : sedangMemproses
                 ? "Membuat QRIS…"
                 : "Bayar dengan QRIS"}

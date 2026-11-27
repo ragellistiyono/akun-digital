@@ -1,5 +1,12 @@
 // Total bayar dan Kode unik sebuah Pesanan (PRD §5.5, ADR-0004).
 
+/** Batas nominal yang dikirim ke Qrispy, sebelum Kode unik (PRD §3.2). */
+export const NOMINAL_QRIS_MAKSIMUM = 499_000;
+
+export function tagihanQrisDalamBatas(nominal: number) {
+  return nominal <= NOMINAL_QRIS_MAKSIMUM;
+}
+
 /**
  * Total bayar sebuah Pesanan: Harga jual − potongan voucher + Kode unik (PRD §5.5). Hasilnya membawa
  * Harga jual, potongan voucher, dan Kode unik sebagai bahan hitungnya, karena ketiganya tampil terpisah

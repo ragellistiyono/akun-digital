@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./perlengkapan-toko";
 
 test("halaman awal menampilkan nama produk", async ({ page }) => {
   await page.goto("/");

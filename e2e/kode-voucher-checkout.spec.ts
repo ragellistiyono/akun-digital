@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./perlengkapan-toko";
 import { eq } from "drizzle-orm";
 
 // Bahan test bersama. DATABASE_URL berasal dari .env.ci yang dimuat playwright.config.ts, jadi data ini masuk ke

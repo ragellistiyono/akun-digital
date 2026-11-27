@@ -58,7 +58,10 @@ function PanelPesanan({ pesanan }: { pesanan: DetailPesanan }) {
           <dt className="text-base text-pensil-redup">Produk dan Varian</dt>
           <dd className="[overflow-wrap:anywhere]">
             <span className="font-spidol font-bold">{pesanan.namaProduk}</span>{" "}
-            <span className="text-pensil-redup">· {pesanan.namaVarian}</span>
+            <span className="text-pensil-redup">
+              · {pesanan.namaVarian}
+              {pesanan.jumlah > 1 && ` · ${pesanan.jumlah} Item stok`}
+            </span>
           </dd>
         </div>
         <div>
@@ -165,25 +168,35 @@ function PanelRincian({
  * dalam huruf mono yang boleh patah di mana saja (DESIGN.md Typography).
  */
 function PanelItemStok({
-  kolom,
+  daftar,
 }: {
-  kolom: NonNullable<DetailPesanan["itemStok"]>;
+  daftar: NonNullable<DetailPesanan["itemStok"]>;
 }) {
   return (
     <section aria-labelledby="judul-item-stok" className={PANEL}>
       <h2 id="judul-item-stok" className={KELAS_JUDUL_PANEL}>
         Item stok
       </h2>
-      <dl className="mt-2">
-        {kolom.map(({ nama, nilai }, urutan) => (
-          <div key={urutan} className={`${KELAS_PEMISAH} py-2 last:border-b-0`}>
-            <dt className="text-base text-pensil-redup">{nama}</dt>
-            <dd className="font-mono text-[15px] font-medium [overflow-wrap:anywhere]">
-              {nilai}
-            </dd>
-          </div>
-        ))}
-      </dl>
+      {daftar.map(({ id, kolom }, i) => (
+        <div key={id} className="mt-4">
+          {daftar.length > 1 && (
+            <h3 className="text-[18px]">Item stok {i + 1}</h3>
+          )}
+          <dl>
+            {kolom.map(({ nama, nilai }, urutan) => (
+              <div
+                key={urutan}
+                className={`${KELAS_PEMISAH} py-2 last:border-b-0`}
+              >
+                <dt className="text-base text-pensil-redup">{nama}</dt>
+                <dd className="font-mono text-[15px] font-medium [overflow-wrap:anywhere]">
+                  {nilai}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      ))}
     </section>
   );
 }
@@ -315,7 +328,7 @@ export default async function HalamanDetailPesanan({
         <div className="flex min-w-0 flex-col gap-4 min-[1200px]:col-start-1 min-[1200px]:row-start-1">
           <PanelPesanan pesanan={pesanan} />
           <PanelRincian rincian={pesanan.rincian} laba={pesanan.laba} />
-          {pesanan.itemStok && <PanelItemStok kolom={pesanan.itemStok} />}
+          {pesanan.itemStok && <PanelItemStok daftar={pesanan.itemStok} />}
         </div>
         {duaKolom && (
           <div className="flex min-w-0 flex-col gap-4 min-[1200px]:col-start-2 min-[1200px]:row-span-2 min-[1200px]:row-start-1">
@@ -330,6 +343,7 @@ export default async function HalamanDetailPesanan({
               <PenyelesaianBermasalah
                 pesananId={pesanan.id}
                 email={pesanan.email}
+                jumlah={pesanan.jumlah}
               />
             )}
             {adaAksiEmail && (

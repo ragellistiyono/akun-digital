@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import { labelPotonganVoucher } from "@/domain/label-potongan-voucher";
 import { rincianNominal } from "@/domain/rincian-nominal";
+import { teksSalinDaftarItemStok } from "@/domain/teks-salin-semua";
 import { rupiah } from "@/lib/rupiah";
 
 import { aman, footerWhatsapp } from "./bagian-email";
@@ -22,7 +23,7 @@ type PesananSelesai = NonNullable<
 /** Bahan isi email "Pesanan selesai". */
 type BahanEmailPesananSelesai = Pick<
   PesananSelesai,
-  "nomorPesanan" | "namaProduk" | "namaVarian" | "rincian"
+  "nomorPesanan" | "namaProduk" | "namaVarian" | "jumlah" | "rincian"
 > & {
   dari: string;
   kepada: string;
@@ -73,8 +74,11 @@ function barisRincian({
  * dengan email toko lain (footerWhatsapp).
  */
 function isiEmailPesananSelesai(bahan: BahanEmailPesananSelesai): Email {
-  const pembuka = `Pembayaran Pesanan ${bahan.nomorPesanan} sudah kami terima. Berikut Item stok Anda.`;
-  const produk = `${bahan.namaProduk} · ${bahan.namaVarian}`;
+  const pembuka =
+    bahan.rincian.metode === "Gratis"
+      ? `Pesanan gratis ${bahan.nomorPesanan} sudah kami proses. Berikut Item stok Anda.`
+      : `Pembayaran Pesanan ${bahan.nomorPesanan} sudah kami terima. Berikut Item stok Anda.`;
+  const produk = `${bahan.namaProduk} · ${bahan.namaVarian}${bahan.jumlah > 1 ? ` · ${bahan.jumlah} Item stok` : ""}`;
   const keteranganTautan =
     "Buka Pesanan ini kapan saja tanpa login lewat Tautan Pesanan berikut:";
   const rincian = barisRincian(bahan.rincian);
@@ -91,7 +95,7 @@ function isiEmailPesananSelesai(bahan: BahanEmailPesananSelesai): Email {
     produk,
     "",
     "Item stok Anda",
-    ...bahan.itemStok.map(({ nama, nilai }) => `${nama}: ${nilai}`),
+    teksSalinDaftarItemStok(bahan.itemStok),
     "",
     "Rincian pembayaran",
     ...rincian.map(({ label, nilai }) => `${label}: ${nilai}`),
@@ -108,12 +112,15 @@ function isiEmailPesananSelesai(bahan: BahanEmailPesananSelesai): Email {
     `<p style="margin:0 0 16px">${aman(pembuka)}</p>`,
     `<p style="margin:0 0 16px;font-weight:bold">${aman(produk)}</p>`,
     `<h2 style="font-size:17px;margin:0 0 8px">Item stok Anda</h2>`,
-    `<table role="presentation" style="border-collapse:collapse;margin:0 0 16px">`,
-    ...bahan.itemStok.map(
-      ({ nama, nilai }) =>
-        `<tr><td style="padding:4px 16px 4px 0">${aman(nama)}</td><td style="padding:4px 0;font-family:'JetBrains Mono',ui-monospace,monospace">${aman(nilai)}</td></tr>`,
-    ),
-    `</table>`,
+    ...bahan.itemStok.flatMap(({ kolom }, i) => [
+      ...(bahan.itemStok.length > 1 ? [`<h3>Item stok ${i + 1}</h3>`] : []),
+      `<table role="presentation" style="border-collapse:collapse;margin:0 0 16px">`,
+      ...kolom.map(
+        ({ nama, nilai }) =>
+          `<tr><td style="padding:4px 16px 4px 0">${aman(nama)}</td><td style="padding:4px 0;font-family:'JetBrains Mono',ui-monospace,monospace">${aman(nilai)}</td></tr>`,
+      ),
+      `</table>`,
+    ]),
     `<h2 style="font-size:17px;margin:0 0 8px">Rincian pembayaran</h2>`,
     `<table role="presentation" style="border-collapse:collapse;margin:0 0 16px">`,
     ...rincian.map(

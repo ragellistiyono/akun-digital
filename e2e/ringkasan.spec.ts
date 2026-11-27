@@ -1,7 +1,12 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 
-import { expect, test, type Page } from "@playwright/test";
+import {
+  expect,
+  test,
+  type Page,
+  konteksTanpaPengumuman,
+} from "./perlengkapan-toko";
 import { and, count, eq, isNotNull, isNull, ne } from "drizzle-orm";
 
 // DATABASE_URL dari .env.ci yang dimuat playwright.config.ts, jadi data ini masuk ke database app_test, yang
@@ -377,7 +382,7 @@ test("Pesanan Menunggu Pembayaran bertambah 1 setelah checkout tanpa membayar, l
   await kartuSamaDengan(0);
 
   // Pembeli checkout sampai Halaman bayar tanpa membayar.
-  const konteksPembeli = await browser.newContext();
+  const konteksPembeli = await konteksTanpaPengumuman(browser);
   const pembeli = await konteksPembeli.newPage();
   // Produk uji hanya punya satu Varian, jadi Varian itu sudah terpilih.
   await pembeli.goto(`/produk/${produkId}`);

@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
 
-import { expect, test, type Page } from "@playwright/test";
+import {
+  expect,
+  test,
+  type Page,
+  konteksTanpaPengumuman,
+} from "./perlengkapan-toko";
 import { eq } from "drizzle-orm";
 
 // Bahan test bersama. DATABASE_URL berasal dari .env.ci yang dimuat playwright.config.ts, jadi data ini masuk ke
@@ -178,7 +183,7 @@ test('SATUKALI yang diterima "Pakai" tetapi kuotanya dipakai Pembeli lain lebih 
   ).toBeVisible();
 
   // Pembeli lain di browser lain memakai kuota terakhirnya sampai Halaman bayar.
-  const browserLain = await browser.newContext();
+  const browserLain = await konteksTanpaPengumuman(browser);
   const halamanLain = await browserLain.newPage();
   await bukaCheckout(halamanLain);
   await halamanLain.getByRole("textbox", { name: "Email" }).fill(emailUnik());

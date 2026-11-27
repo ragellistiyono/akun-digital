@@ -1,7 +1,13 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import {
+  expect,
+  test,
+  type Locator,
+  type Page,
+  konteksTanpaPengumuman,
+} from "./perlengkapan-toko";
 import { eq } from "drizzle-orm";
 
 // DATABASE_URL dan ITEM_STOK_KEY berasal dari .env.ci yang dimuat playwright.config.ts, jadi data ini masuk
@@ -209,7 +215,7 @@ test("UAT-D2: Admin mengganti nama kolom Profil menjadi Nama Profil, Item stok T
   await expect(itemStokDetail.getByText("Nama Profil")).toHaveCount(0);
 
   // Halaman Pesanan Selesai milik Pembeli, dibuka lewat Tautan Pesanan tanpa login, juga.
-  const pembeli = await (await browser.newContext()).newPage();
+  const pembeli = await (await konteksTanpaPengumuman(browser)).newPage();
   await pembeli.goto(`/pesanan/${selesai.tautan}`);
   const blokItemStok = pembeli
     .getByRole("main")

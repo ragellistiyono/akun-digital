@@ -4,7 +4,7 @@
 // penerapan-voucher.ts, dan kecukupan saldo ada di bayar-saldo.ts.
 import type { HasilBatasPesananMenunggu } from "./batas-pesanan-menunggu";
 import type { AlasanVoucherDitolak } from "./kelayakan-voucher";
-import { varianHabis } from "./stok-varian";
+import { periksaJumlahPesanan } from "./jumlah-pesanan";
 
 /**
  * Hasil penilaian Voucher yang diisi Pembeli menurut penerapanVoucher: dipakai, atau ditolak dengan alasan dan
@@ -19,7 +19,7 @@ type HasilCheckout<V, P> =
   | { hasil: "produk-gratis" }
   | { hasil: "member-nonaktif" }
   | { hasil: "pesanan-menunggu"; pesananMenunggu: P }
-  | { hasil: "stok-habis" }
+  | Exclude<ReturnType<typeof periksaJumlahPesanan>, { hasil: "boleh" }>
   | { hasil: "voucher-ditolak"; alasan: AlasanVoucherDitolak; pesan: string }
   | { hasil: "saldo-kurang"; saldo: number; harusDibayar: number }
   | { hasil: "boleh"; varianDijual: V };
@@ -42,7 +42,7 @@ type SaldoDinilai = {
  * 3. email yang masih punya Pesanan Menunggu Pembayaran menurut `batasPesananMenunggu` mengikuti batas
  *    Pesanan menunggu (PRD §5.4), walaupun Stok Varian-nya 0 (▶ Keputusan 2026-11-12). Hasilnya membawa
  *    Pesanan yang menghalangi itu;
- * 4. Varian dengan Stok Varian 0 ditolak karena stok habis (PRD §5.2);
+ * 4. Jumlah harus sah dan dapat dipenuhi oleh Stok Varian (PRD §5.2);
  * 5. Voucher yang diisi Pembeli (`voucher`, hasil penerapanVoucher) dan ditolak menolak checkout, dan hasilnya
  *    membawa alasan dan pesan penolakannya (PRD §8.7). Alasannya membuat tampilan bisa mengenali Voucher khusus
  *    Member tanpa mencocokkan teks pesan. `voucher` null berarti kode voucher tidak diisi;
@@ -58,6 +58,7 @@ export function hasilCheckout<V extends { gratis: boolean }, P>({
   memberNonaktif,
   batasPesananMenunggu,
   stokVarian,
+  jumlah = 1,
   voucher,
   saldo = null,
 }: {
@@ -65,6 +66,7 @@ export function hasilCheckout<V extends { gratis: boolean }, P>({
   memberNonaktif: boolean;
   batasPesananMenunggu: HasilBatasPesananMenunggu<P>;
   stokVarian: number;
+  jumlah?: number;
   voucher: VoucherDinilai | null;
   saldo?: SaldoDinilai | null;
 }): HasilCheckout<V, P> {
@@ -77,7 +79,8 @@ export function hasilCheckout<V extends { gratis: boolean }, P>({
       pesananMenunggu: batasPesananMenunggu.pesananMenunggu,
     };
   }
-  if (varianHabis(stokVarian)) return { hasil: "stok-habis" };
+  const hasilJumlah = periksaJumlahPesanan(jumlah, stokVarian);
+  if (hasilJumlah.hasil !== "boleh") return hasilJumlah;
   if (voucher !== null && !voucher.dipakai) {
     return {
       hasil: "voucher-ditolak",

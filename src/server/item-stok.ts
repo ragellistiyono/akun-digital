@@ -243,6 +243,45 @@ export async function bacaStokVarian(
   return stokVarian({ jumlahPerStatus });
 }
 
+/** Kunci paling banyak sejumlah Item stok Tersedia. Pemenuhan untuk Varian yang sama berjalan bergiliran. */
+export async function kunciItemStokTersedia(
+  tx: Transaksi,
+  varianId: string,
+  jumlah: number,
+) {
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(hashtext('alokasi-item-stok'), hashtext(${varianId}))`,
+  );
+  const tersedia = await tx
+    .select({ id: itemStok.id })
+    .from(itemStok)
+    .where(
+      and(eq(itemStok.varianId, varianId), eq(itemStok.status, "Tersedia")),
+    )
+    .orderBy(itemStok.id)
+    .limit(jumlah)
+    .for("update", { skipLocked: true });
+  return tersedia.map(({ id }) => id);
+}
+
+/** Hanya dipanggil dalam transaksi yang sudah mengunci semua Item stok ini. */
+export async function tetapkanItemStok(
+  tx: Pick<typeof db, "update">,
+  ids: string[],
+  perubahan: {
+    status: "Ditahan" | "Terkirim";
+    pesananId: string;
+    formatSaatTerkirim?: string[];
+  },
+) {
+  for (let awal = 0; awal < ids.length; awal += UKURAN_KELOMPOK) {
+    await tx
+      .update(itemStok)
+      .set(perubahan)
+      .where(inArray(itemStok.id, ids.slice(awal, awal + UKURAN_KELOMPOK)));
+  }
+}
+
 // Isi Item stok, serta nama Produk dan Varian, dibandingkan seperti yang dibaca orang: angka di dalamnya
 // dibandingkan sebagai angka, jadi "Profil 2" berada sebelum "Profil 10".
 const pembanding = new Intl.Collator("id", { numeric: true });

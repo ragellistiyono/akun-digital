@@ -66,7 +66,7 @@ describe("Kirim Item stok (PRD §5.9)", () => {
     expect(hasil).toEqual({ hasil: "diselesaikan" });
     const sesudah = await detail(dipesan.nomorPesanan);
     expect(sesudah.status).toBe("Selesai");
-    expect(sesudah.itemStok?.map(({ nama }) => nama)).toEqual(FORMAT);
+    expect(sesudah.itemStok?.[0].kolom.map(({ nama }) => nama)).toEqual(FORMAT);
     expect(sesudah.riwayat.at(-1)).toEqual({
       waktu: SEKARANG,
       status: "Selesai",
