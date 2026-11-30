@@ -5,8 +5,11 @@
 # juga dipakai untuk mengisi ${...} di bawah.
 #
 # Data yang harus bertahan antar-deploy ada di volume bernama: database (postgres-data), unggahan Admin
-# (unggahan), cadangan harian (cadangan), dan sertifikat HTTPS (caddy-data). Deploy tidak pernah menghapus
-# volume.
+# (unggahan), dan cadangan harian (cadangan). Deploy tidak pernah menghapus volume.
+#
+# Proxy HTTPS bukan bagian dari berkas ini. Caddy bersama di server (/opt/caddy-bersama, docs/DEPLOY.md) memegang
+# port 80 dan 443 untuk semua proyek di server, dan meneruskan permintaan toko ke layanan app lewat jaringan Docker
+# `proxy` (deploy/situs.caddy). Tidak ada layanan di berkas ini yang membuka port ke luar server.
 name: akun-digital
 
 services:
@@ -21,6 +24,11 @@ services:
       UPLOAD_DIR: /data/unggahan
     volumes:
       - unggahan:/data/unggahan
+    # Jaringan default untuk ke postgres, dan jaringan proxy supaya Caddy bersama bisa menjangkau app.
+    networks:
+      default:
+      proxy:
+        aliases: [akun-digital-app]
     depends_on:
       postgres:
         condition: service_healthy
@@ -54,26 +62,6 @@ services:
       start_period: 30s
       start_interval: 2s
 
-  # Proxy HTTPS. Caddy mengambil dan memperbarui sertifikat Let's Encrypt sendiri untuk alamat APP_URL, dan
-  # mengalihkan setiap akses http:// ke https:// (deploy/Caddyfile).
-  caddy:
-    image: caddy:2
-    restart: unless-stopped
-    ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp"
-    environment:
-      APP_URL: ${APP_URL:?APP_URL belum diisi di berkas env produksi (docs/DEPLOY.md)}
-    volumes:
-      # Folder deploy/ dipasang utuh, bukan berkas Caddyfile saja, supaya Caddyfile dari commit baru terbaca
-      # saat deploy/deploy.sh memuat ulang Caddy.
-      - ./deploy:/etc/caddy:ro
-      - caddy-data:/data
-      - caddy-config:/config
-    depends_on:
-      - app
-
   # Cadangan harian database (pg_dump) dan folder unggahan (arsip tar), disimpan di volume cadangan
   # (deploy/cadangan.sh). Volume unggahan hanya dibaca di sini.
   cadangan:
@@ -100,5 +88,8 @@ volumes:
   postgres-data:
   unggahan:
   cadangan:
-  caddy-data:
-  caddy-config:
+
+networks:
+  # Dibuat sekali di server dengan `docker network create proxy` (docs/DEPLOY.md), dipakai bersama proyek lain.
+  proxy:
+    external: true
