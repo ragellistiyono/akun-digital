@@ -14,6 +14,10 @@
 # Berkas env produksi dibaca dari BERKAS_ENV, bawaannya /opt/akun-digital/produksi.env. Docker Compose memakai
 # compose.prod.yml di repo ini, kecuali COMPOSE_FILE sudah diisi.
 #
+# Proxy HTTPS adalah Caddy bersama di CADDY_BERSAMA, bawaannya /opt/caddy-bersama (docs/DEPLOY.md). Caddy itu
+# memegang port 80 dan 443 untuk semua proyek di server dan membaca deploy/situs.caddy dari repo ini. Deploy
+# menyalakannya bila belum berjalan, lalu memuat ulang pengaturannya.
+#
 # Keluaran skrip ini masuk log GitHub Actions, yang terbuka untuk umum karena repo-nya publik. Karena itu skrip
 # ini tidak pernah mencetak log container atau galat database, yang bisa memuat email Pembeli, nomor Pesanan,
 # atau IP pengunjung. Bila ada yang gagal, skrip menyebut perintah untuk melihatnya langsung di server.
@@ -27,6 +31,7 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export BERKAS_ENV="${BERKAS_ENV:-/opt/akun-digital/produksi.env}"
 export COMPOSE_FILE="${COMPOSE_FILE:-$REPO/compose.prod.yml}"
 export COMPOSE_ENV_FILES="$BERKAS_ENV"
+CADDY_BERSAMA="${CADDY_BERSAMA:-/opt/caddy-bersama}"
 
 # Percobaan cek HTTPS, berjeda 5 detik. Pada deploy pertama, Caddy butuh waktu untuk mengambil sertifikat.
 PERCOBAAN_CEK_HTTPS=36
@@ -70,7 +75,7 @@ perintah_compose() {
 tampilkan_keadaan() {
 	printf '\n--- Keadaan layanan ---\n' >&2
 	docker compose ps --all >&2 || true
-	printf '\nLog aplikasi dan Caddy tidak ditampilkan di sini, karena log GitHub Actions terbuka untuk umum. Lihat log itu di server dengan:\n  %s logs --tail 100 app caddy\n' \
+	printf '\nLog aplikasi dan Caddy tidak ditampilkan di sini, karena log GitHub Actions terbuka untuk umum. Lihat log itu di server dengan:\n  %s logs --tail 100 app\n  docker logs --tail 100 caddy-bersama\n' \
 		"$(perintah_compose)" >&2
 	printf '\n✗ Deploy %s gagal. Data tidak dihapus. Untuk kembali ke versi sebelumnya, jalankan:\n  bash %s/deploy/deploy.sh %s\n' \
 		"${DEPLOY_COMMIT_DIAMBIL:-}" "$REPO" "${DEPLOY_COMMIT_SEBELUMNYA:-<commit sebelumnya>}" >&2
@@ -78,8 +83,8 @@ tampilkan_keadaan() {
 
 cek_kesehatan() {
 	local alamat host i hasil
-	alamat="$(docker compose exec -T caddy printenv APP_URL)" ||
-		gagal "APP_URL tidak bisa dibaca dari layanan caddy, karena layanan itu tidak berjalan. Lihat keadaan layanan dan perintah melihat log di bawah, perbaiki penyebabnya, lalu jalankan ulang deploy."
+	alamat="$(docker compose exec -T app printenv APP_URL)" ||
+		gagal "APP_URL tidak bisa dibaca dari layanan app, karena layanan itu tidak berjalan. Lihat keadaan layanan dan perintah melihat log di bawah, perbaiki penyebabnya, lalu jalankan ulang deploy."
 	[[ "$alamat" == https://* ]] ||
 		gagal "APP_URL di $BERKAS_ENV bernilai \"$alamat\", padahal harus diawali https://. Perbaiki APP_URL, lalu jalankan ulang deploy."
 	host="${alamat#https://}"
@@ -91,7 +96,7 @@ cek_kesehatan() {
 			break
 		fi
 		((i < PERCOBAAN_CEK_HTTPS)) ||
-			gagal "https://$host/ belum terbuka setelah $PERCOBAAN_CEK_HTTPS percobaan. Bila ini deploy pertama, pastikan domain menunjuk ke server ini dan port 80 serta 443 terbuka. Lihat juga log Caddy di server dengan perintah di bawah."
+			gagal "https://$host/ belum terbuka setelah $PERCOBAAN_CEK_HTTPS percobaan. Pastikan alamat di deploy/situs.caddy sama dengan APP_URL. Bila ini deploy pertama, pastikan juga domain menunjuk ke server ini dan port 80 serta 443 terbuka. Lihat log Caddy di server dengan perintah di bawah."
 		sleep 5
 	done
 	echo "  https://$host/ terbuka."
@@ -99,12 +104,22 @@ cek_kesehatan() {
 	hasil="$(curl --silent --show-error --output /dev/null --max-time 10 \
 		--write-out '%{http_code} %{redirect_url}' \
 		--resolve "$host:80:127.0.0.1" "http://$host/")" ||
-		gagal "http://$host/ tidak bisa dibuka (galat curl di atas). Pastikan layanan caddy berjalan dan port 80 di server tidak dipakai program lain, lalu jalankan ulang deploy."
+		gagal "http://$host/ tidak bisa dibuka (galat curl di atas). Pastikan container caddy-bersama berjalan dan port 80 di server tidak dipakai program lain, lalu jalankan ulang deploy."
 	case "$hasil" in
 	"301 https://$host/" | "302 https://$host/" | "307 https://$host/" | "308 https://$host/") ;;
-	*) gagal "http://$host/ tidak dialihkan ke https://$host/ (jawaban: $hasil). Periksa deploy/Caddyfile dan log Caddy di server dengan perintah di bawah." ;;
+	*) gagal "http://$host/ tidak dialihkan ke https://$host/ (jawaban: $hasil). Periksa deploy/situs.caddy dan log Caddy di server dengan perintah di bawah." ;;
 	esac
 	echo "  http://$host/ dialihkan ke https://$host/."
+}
+
+# Menyalakan Caddy bersama bila belum berjalan, lalu memuat ulang pengaturannya supaya deploy/situs.caddy dari commit
+# baru terpakai. Variabel COMPOSE_* milik toko tidak diteruskan, karena Caddy bersama punya berkas compose sendiri.
+nyalakan_caddy_bersama() {
+	env -u COMPOSE_FILE -u COMPOSE_ENV_FILES \
+		docker compose --project-directory "$CADDY_BERSAMA" --file "$CADDY_BERSAMA/compose.yml" up --detach --wait ||
+		gagal "Caddy bersama di $CADDY_BERSAMA tidak bisa dinyalakan. Lihat log-nya di server dengan perintah di bawah, perbaiki penyebabnya, lalu jalankan ulang deploy."
+	docker exec caddy-bersama caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile ||
+		gagal "Pengaturan Caddy bersama tidak bisa dimuat ulang. Periksa deploy/situs.caddy, lalu jalankan ulang deploy."
 }
 
 pasang() {
@@ -114,6 +129,10 @@ pasang() {
 		gagal "Berkas env produksi $BERKAS_ENV tidak ada atau tidak terbaca. Buat berkas itu mengikuti docs/DEPLOY.md, lalu jalankan ulang deploy."
 	command -v curl >/dev/null ||
 		gagal "Perintah curl tidak ada di server, padahal dipakai untuk cek kesehatan. Minta pemilik server memasang curl, lalu jalankan ulang deploy."
+	docker network inspect proxy >/dev/null 2>&1 ||
+		gagal "Jaringan Docker proxy belum ada di server. Siapkan Caddy bersama mengikuti docs/DEPLOY.md, lalu jalankan ulang deploy."
+	[[ -r "$CADDY_BERSAMA/compose.yml" ]] ||
+		gagal "Caddy bersama belum disiapkan: $CADDY_BERSAMA/compose.yml tidak ada. Siapkan mengikuti docs/DEPLOY.md, lalu jalankan ulang deploy."
 	trap '(($? == 0)) || tampilkan_keadaan' EXIT
 
 	langkah "2/5 Build image aplikasi"
@@ -129,8 +148,8 @@ pasang() {
 
 	langkah "4/5 Menyalakan ulang aplikasi"
 	docker compose up --detach --wait --wait-timeout 300 --remove-orphans
-	# Caddyfile dan skrip cadangan dari commit baru dipakai tanpa membuat ulang container-nya.
-	docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
+	# deploy/situs.caddy dan skrip cadangan dari commit baru dipakai tanpa membuat ulang container-nya.
+	nyalakan_caddy_bersama
 	docker compose restart cadangan
 
 	langkah "5/5 Cek kesehatan"
