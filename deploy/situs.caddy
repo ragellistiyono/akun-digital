@@ -1,0 +1,11 @@
+# Blok situs toko (PRD §12) untuk Caddy bersama di server (/opt/caddy-bersama, docs/DEPLOY.md).
+#
+# Caddy bersama memegang port 80 dan 443 untuk semua proyek di server, dan membaca berkas ini dari folder deploy/
+# repo di server. Alamatnya harus sama dengan APP_URL di berkas env produksi; deploy/deploy.sh memeriksanya lewat
+# cek kesehatan. Untuk alamat ini Caddy mengambil sertifikat Let's Encrypt, memperbaruinya sendiri sebelum habis,
+# dan mengalihkan setiap akses http:// ke https:// (UAT-L1). Semua permintaan diteruskan ke aplikasi, yang
+# bergabung ke jaringan Docker `proxy` dengan alias akun-digital-app.
+akun.miwedigital.store {
+	encode zstd gzip
+	reverse_proxy akun-digital-app:3000
+}

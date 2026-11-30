@@ -19,7 +19,6 @@ Layanan di `compose.prod.yml`:
 |---|---|
 | `app` | Aplikasi toko, termasuk pekerja latar pg-boss |
 | `postgres` | Database PostgreSQL 17 |
-| `caddy` | Proxy HTTPS. Caddy mengambil dan memperbarui sertifikat Let's Encrypt sendiri, dan mengalihkan `http://` ke `https://`. |
 | `cadangan` | Backup harian database (`pg_dump`) dan folder unggahan (arsip `tar`) |
 
 Data yang bertahan antar-deploy disimpan di volume Docker:
@@ -29,9 +28,10 @@ Data yang bertahan antar-deploy disimpan di volume Docker:
 | `akun-digital_postgres-data` | Database |
 | `akun-digital_unggahan` | Ikon Kategori dan Foto Produk yang diunggah Admin (`UPLOAD_DIR`) |
 | `akun-digital_cadangan` | Tujuh backup database terakhir dan tujuh arsip unggahan terakhir |
-| `akun-digital_caddy-data`, `akun-digital_caddy-config` | Sertifikat HTTPS dan pengaturan Caddy |
 
 Deploy tidak pernah menghapus volume. **Jangan pernah menjalankan `docker compose down -v`**, karena `-v` menghapus semua volume beserta datanya.
+
+Proxy HTTPS tidak ada di `compose.prod.yml`. Server ini juga menjalankan proyek lain, jadi port 80 dan 443 dipegang [Caddy bersama](#caddy-bersama).
 
 ### Menjalankan perintah `docker compose` di server
 
@@ -41,6 +41,70 @@ Setiap kali membuka sesi SSH baru, jalankan dua baris ini sekali. Setelah itu pe
 cd /opt/akun-digital/repo
 export COMPOSE_FILE=compose.prod.yml COMPOSE_ENV_FILES=/opt/akun-digital/produksi.env
 ```
+
+## Caddy bersama
+
+Satu Caddy di `/opt/caddy-bersama` melayani HTTPS untuk semua proyek di server. Caddy ini bukan milik satu proyek, dan dikelola langsung di server, bukan lewat deploy.
+
+| Hal | Isi |
+|---|---|
+| Container | `caddy-bersama`, satu-satunya yang membuka port 80 dan 443 |
+| Jaringan Docker | `proxy`. Layanan `app` toko bergabung dengan alias `akun-digital-app`. `postgres` dan `cadangan` tidak bergabung. |
+| Blok situs toko | `deploy/situs.caddy` di repo ini. Caddy bersama membacanya dari `/opt/akun-digital/repo/deploy`, dan setiap deploy memuat ulang Caddy. |
+| Volume | `caddy-bersama_data` (sertifikat HTTPS semua situs) dan `caddy-bersama_config` |
+
+Setiap proyek memasang folder `deploy/` repo-nya ke `/proyek/<nama proyek>` di container, dan Caddy membaca setiap `/proyek/*/situs.caddy`. Yang dipasang folder, bukan berkasnya saja, supaya berkas dari commit baru terbaca saat Caddy dimuat ulang.
+
+### Menyiapkan Caddy bersama
+
+Cukup sekali per server, sebagai pengguna `deploy`:
+
+```bash
+docker network create proxy
+install -d /opt/caddy-bersama/etc
+```
+
+Isi `/opt/caddy-bersama/etc/Caddyfile`:
+
+```
+# Caddy bersama: satu blok situs per proyek, dari folder deploy/ repo masing-masing.
+import /proyek/*/situs.caddy
+```
+
+Isi `/opt/caddy-bersama/compose.yml`:
+
+```yaml
+name: caddy-bersama
+
+services:
+  caddy:
+    image: caddy:2
+    container_name: caddy-bersama
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./etc:/etc/caddy:ro
+      - data:/data
+      - config:/config
+      # Satu baris per proyek: folder deploy/ repo-nya, yang berisi situs.caddy.
+      - /opt/akun-digital/repo/deploy:/proyek/akun-digital:ro
+    networks: [proxy]
+
+networks:
+  proxy:
+    external: true
+
+volumes:
+  data:
+  config:
+```
+
+Nyalakan dengan `docker compose --project-directory /opt/caddy-bersama up -d`. Deploy toko juga menyalakannya bila belum berjalan.
+
+Untuk menambah proyek lain, tambahkan satu baris volume `/opt/<proyek>/repo/deploy:/proyek/<proyek>:ro`, lalu jalankan ulang perintah tadi. Caddy dibuat ulang, dan semua situs mati beberapa detik.
 
 ## Berkas env produksi
 
@@ -60,7 +124,7 @@ Aplikasi membaca pengaturannya dari `/opt/akun-digital/produksi.env`. Daftar di 
 | `EMAIL_MODE` | `resend` | |
 | `RESEND_API_KEY` | Rahasia dari T32 | API key Resend |
 | `EMAIL_FROM` | `MIWE Digital Store <no-reply@akun.miwedigital.store>` | PRD §10.1 |
-| `APP_URL` | `https://akun.miwedigital.store` | Tanpa garis miring di akhir. Alamat ini dipakai Tautan Pesanan di email, dan juga alamat yang dilayani Caddy. |
+| `APP_URL` | `https://akun.miwedigital.store` | Tanpa garis miring di akhir. Alamat ini dipakai Tautan Pesanan di email, dan harus sama dengan alamat di `deploy/situs.caddy`. |
 | `POSTGRES_PASSWORD` | Rahasia acak, khusus server | Password database. Buat dengan `openssl rand -hex 32`. Jangan diganti setelah deploy pertama, karena database yang sudah ada tetap memakai password lama. |
 
 Isi berkasnya, dengan setiap `<…>` diganti nilai sungguhan:
@@ -84,7 +148,7 @@ Setelah berkas ini diubah, jalankan deploy lagi (bagian [Pembaruan](#pembaruan))
 
 ## Deploy pertama
 
-Syaratnya, tiket T32 sudah selesai: server dan pengguna `deploy` siap, domain menunjuk ke server, port 80 dan 443 terbuka, dan secret `VPS_HOST`, `VPS_USER`, `VPS_SSH_KEY` sudah terpasang di repo.
+Syaratnya, tiket T32 sudah selesai: server dan pengguna `deploy` siap, domain menunjuk ke server, port 80 dan 443 terbuka, [Caddy bersama](#menyiapkan-caddy-bersama) sudah disiapkan, dan secret `VPS_HOST`, `VPS_USER`, `VPS_SSH_KEY` sudah terpasang di repo.
 
 Workflow Deploy yang berjalan otomatis sebelum langkah 3 dan 4 di bawah selesai akan gagal, karena repo dan berkas env belum ada di server. Itu wajar: setelah langkah 4, jalankan deploy lagi lewat langkah 5.
 
@@ -149,9 +213,9 @@ Setiap merge ke `main` yang membuat CI hijau otomatis memicu workflow **Deploy**
 
 `deploy/deploy.sh` menjalankan lima langkah, dan berhenti di langkah pertama yang gagal:
 1. Ambil commit itu dari GitHub. Commit di luar branch `main` ditolak.
-2. Build image aplikasi. Image `postgres` dan `caddy` diperbarui ke rilis terbaru di versi utamanya.
+2. Build image aplikasi. Image `postgres` diperbarui ke rilis terbaru di versi utamanya.
 3. Jalankan migrasi database.
-4. Nyalakan ulang aplikasi. Volume tidak dihapus, jadi database, unggahan, backup, dan sertifikat tetap ada.
+4. Nyalakan ulang aplikasi. Volume tidak dihapus, jadi database, unggahan, dan backup tetap ada. Caddy bersama dinyalakan bila belum berjalan, lalu pengaturannya dimuat ulang.
 5. Cek kesehatan: `https://<domain>/` terbuka, dan `http://<domain>/` dialihkan ke `https://`.
 
 Bila deploy gagal, keluarannya menampilkan keadaan layanan, perintah untuk melihat log aplikasi dan Caddy di server, serta perintah untuk kembali ke commit sebelumnya. Log GitHub Actions terbuka untuk umum karena repo ini publik, jadi log aplikasi dan galat database hanya dibaca di server, tidak pernah di log Actions. Keduanya bisa memuat email Pembeli, nomor Pesanan, dan IP pengunjung. Perintah untuk kembali ke commit sebelumnya:
@@ -168,11 +232,11 @@ Deploy selalu diakhiri cek kesehatan. Untuk memeriksa sendiri, jalankan di serve
 
 | Perintah | Hasil yang benar |
 |---|---|
-| `docker compose ps` | `app` dan `postgres` berstatus `Up … (healthy)`, `caddy` dan `cadangan` berstatus `Up` |
+| `docker compose ps` | `app` dan `postgres` berstatus `Up … (healthy)`, `cadangan` berstatus `Up` |
 | `curl -sS -o /dev/null -w '%{http_code}\n' https://akun.miwedigital.store/` | `200` |
 | `curl -sSI http://akun.miwedigital.store/` | `HTTP/1.1 308 Permanent Redirect` dengan `Location: https://akun.miwedigital.store/` |
 | `docker compose logs --tail 100 app` | Log aplikasi tanpa galat berulang |
-| `docker compose logs --tail 100 caddy` | Log Caddy, termasuk pengambilan dan pembaruan sertifikat |
+| `docker logs --tail 100 caddy-bersama` | Log Caddy, termasuk pengambilan dan pembaruan sertifikat |
 
 Bila aplikasi bermasalah tetapi kodenya tidak berubah, nyalakan ulang aplikasinya dengan `docker compose restart app`.
 
