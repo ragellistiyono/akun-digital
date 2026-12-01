@@ -2,13 +2,13 @@ import { randomUUID } from "node:crypto";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { qrispyTiruan } from "@/server/qrispy-tiruan";
+import { sayaBayarTiruan } from "@/server/sayabayar-tiruan";
 
 import { POST } from "./route";
 
 function minta(isi: string) {
   return POST(
-    new Request("http://localhost/api/qrispy-tiruan/bayar", {
+    new Request("http://localhost/api/sayabayar-tiruan/bayar", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: isi,
@@ -16,36 +16,36 @@ function minta(isi: string) {
   );
 }
 
-// Issue T16 dan ADR-0004: Qrispy tiruan menyediakan pemicu pembayaran dengan nominal yang bisa diatur,
-// yang hanya aktif bila QRISPY_MODE=tiruan.
-describe("pemicu pembayaran Qrispy tiruan POST /api/qrispy-tiruan/bayar", () => {
+// Issue T16 dan ADR-0004: Saya Bayar tiruan menyediakan pemicu pembayaran dengan nominal yang bisa diatur,
+// yang hanya aktif bila SAYABAYAR_MODE=tiruan.
+describe("pemicu pembayaran Saya Bayar tiruan POST /api/sayabayar-tiruan/bayar", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
   });
 
   it("membayar QRIS itu dengan nominal yang diatur, termasuk nominal kurang dari Total bayar", async () => {
-    vi.stubEnv("QRISPY_MODE", "tiruan");
+    vi.stubEnv("SAYABAYAR_MODE", "tiruan");
     const qrisId = randomUUID();
 
     const respons = await minta(JSON.stringify({ qrisId, amount: 45000 }));
 
     expect(respons.status).toBe(200);
-    expect(await qrispyTiruan.cekStatusQris(qrisId)).toMatchObject({
+    expect(await sayaBayarTiruan.cekStatusQris(qrisId)).toMatchObject({
       paymentStatus: "paid",
       amount: 45000,
     });
   });
 
   for (const mode of ["sungguhan", ""]) {
-    it(`menolak dipakai bila QRISPY_MODE bernilai "${mode}", dan QRIS tetap belum dibayar`, async () => {
-      vi.stubEnv("QRISPY_MODE", mode);
+    it(`menolak dipakai bila SAYABAYAR_MODE bernilai "${mode}", dan QRIS tetap belum dibayar`, async () => {
+      vi.stubEnv("SAYABAYAR_MODE", mode);
       const qrisId = randomUUID();
 
       const respons = await minta(JSON.stringify({ qrisId, amount: 50123 }));
 
       expect(respons.status).toBe(404);
-      expect(await respons.text()).toMatch(/QRISPY_MODE=tiruan/);
-      expect(await qrispyTiruan.cekStatusQris(qrisId)).toEqual({
+      expect(await respons.text()).toMatch(/SAYABAYAR_MODE=tiruan/);
+      expect(await sayaBayarTiruan.cekStatusQris(qrisId)).toEqual({
         paymentStatus: "pending",
       });
     });
@@ -58,7 +58,7 @@ describe("pemicu pembayaran Qrispy tiruan POST /api/qrispy-tiruan/bayar", () => 
     ["bukan JSON", "qrisId=q&amount=50123"],
   ] as const) {
     it(`isi ${kasus} ditolak dengan pesan yang menyebut bentuk isi yang benar`, async () => {
-      vi.stubEnv("QRISPY_MODE", "tiruan");
+      vi.stubEnv("SAYABAYAR_MODE", "tiruan");
 
       const respons = await minta(isi);
 

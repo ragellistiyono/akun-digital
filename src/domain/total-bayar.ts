@@ -1,6 +1,6 @@
 // Total bayar dan Kode unik sebuah Pesanan (PRD §5.5, ADR-0004).
 
-/** Batas nominal yang dikirim ke Qrispy, sebelum Kode unik (PRD §3.2). */
+/** Batas nominal yang dikirim ke Saya Bayar, sebelum Kode unik (PRD §3.2). */
 export const NOMINAL_QRIS_MAKSIMUM = 499_000;
 
 export function tagihanQrisDalamBatas(nominal: number) {
@@ -30,8 +30,8 @@ export function totalBayar({
 }
 
 /**
- * Nominal yang dikirim toko ke Qrispy sebagai `amount` saat membuat QRIS: Harga jual − potongan voucher
- * (ADR-0004). Qrispy lalu menambahkan Kode unik. Hasilnya membawa Harga jual dan potongan voucher sebagai
+ * Nominal yang dikirim toko ke Saya Bayar sebagai `amount` saat membuat QRIS: Harga jual − potongan voucher
+ * (ADR-0004). Saya Bayar lalu menambahkan Kode unik. Hasilnya membawa Harga jual dan potongan voucher sebagai
  * bahan hitungnya.
  */
 export function nominalTagihanQris({
@@ -52,7 +52,7 @@ type HasilPeriksaTagihanQris =
     };
 
 /**
- * Memeriksa nominal QRIS yang diterbitkan Qrispy (ADR-0004). Kode unik adalah `uniqueId`, dan Total bayar
+ * Memeriksa nominal QRIS yang diterbitkan Saya Bayar (ADR-0004). Kode unik adalah `uniqueId`, dan Total bayar
  * adalah `amount`. QRIS ditolak bila `requestedAmount` tidak sama dengan nominal yang dikirim toko
  * (nominalTagihanQris), atau `amount` tidak sama dengan Total bayar menurut PRD §5.5 dengan Kode unik itu.
  * Bila cocok, hasilnya membawa rincian Total bayar.

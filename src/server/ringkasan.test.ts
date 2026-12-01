@@ -85,9 +85,9 @@ describe("angkaRingkasan (PRD §9.2, §9.3, §14.5)", () => {
     expect(angka.bulanIni.pesananSelesai).toBe(4);
   });
 
-  it("UAT-I1: satu Pesanan QRIS Rp 1.000 dengan Kode unik Rp 212 menambah Pendapatan hari ini Rp 1.000, sama dengan kenaikan saldo Qrispy", async () => {
+  it("UAT-I1: satu Pesanan QRIS Rp 1.000 dengan Kode unik Rp 212 menambah Pendapatan hari ini Rp 1.000, sama dengan kenaikan saldo Saya Bayar", async () => {
     // Contoh pembayaran sungguhan 2026-11-22 (PRD §5.5 ▶ Keputusan 2026-11-23): Total bayar Rp 1.212, tetapi saldo
-    // Qrispy toko hanya bertambah Rp 1.000.
+    // Saya Bayar toko hanya bertambah Rp 1.000.
     await sisipkanPesanan({
       varianId,
       status: "Selesai",

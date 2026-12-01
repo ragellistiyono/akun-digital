@@ -1,5 +1,32 @@
 # Riwayat Pembaruan
 
+## 1 Desember 2026 — Migrasi QRIS dari Qrispy ke Saya Bayar
+
+### Perubahan
+
+- Checkout Pesanan dan Top up memakai tagihan QRIS Saya Bayar. Gambar QR dihasilkan di server
+  tanpa layanan gambar pihak ketiga. Untuk Pesanan, alamat kembali dari Saya Bayar tidak
+  membawa Tautan Pesanan. Browser hanya dapat melanjutkan dengan cookie Pesanan miliknya.
+- Webhook `/api/webhook/sayabayar` memeriksa tanda tangan atas isi mentah. Status pembayaran
+  dikonfirmasi lewat detail tagihan. Halaman bayar dan pekerja kedaluwarsa tetap memeriksa
+  status ketika webhook belum diterima.
+- Pembatalan dan kedaluwarsa berlaku di toko tanpa permintaan pembatalan ke penyedia.
+  Pesanan melepas seluruh Penahanan Item stok. Kabar pembayaran terlambat tetap memakai
+  aturan Pesanan atau Top up Bermasalah yang sudah ada. Kode unik tidak menambah Saldo.
+  Perhitungan Biaya transaksi tetap memakai Pengaturan toko.
+
+### Berkas dan catatan rilis
+
+- **Server dan tes** — klien Saya Bayar, pembentukan QR, pemroses webhook, Checkout, Top up,
+  Halaman bayar, dan pekerja kedaluwarsa di `src/server/` dan `src/app/`. Skenario Playwright
+  memakai Saya Bayar tiruan melalui `/api/sayabayar-tiruan/bayar`.
+- **Konfigurasi** — `.env.example`, `.env.ci`, `docker-compose.yml`, `compose.prod.yml`, dan
+  validasi startup di `src/instrumentation.ts`. Konfigurasi yang dibutuhkan dicatat di
+  `docs/DEPLOY.md`.
+- **Basis data** — tidak ada migrasi Drizzle. Referensi tagihan baru dibedakan dengan awalan
+  `sayabayar:` pada kolom yang sudah ada. Referensi, gambar QR, dan Riwayat status lama dari
+  Qrispy tidak ditulis ulang. Tidak ada lagi panggilan ke Qrispy.
+
 ## 27 November 2026, pukul 18:17 WIB — Jumlah Pesanan, jatah harian, dan pengumuman Telegram
 
 ### Ringkasan perubahan

@@ -1,4 +1,4 @@
-// Hasil kabar pembayaran dari Qrispy (PRD §5.7, §5.9).
+// Hasil kabar pembayaran dari Saya Bayar (PRD §5.7, §5.9).
 import { periksaJumlahPesanan } from "./jumlah-pesanan";
 import type { StatusPesanan } from "./status-pesanan";
 

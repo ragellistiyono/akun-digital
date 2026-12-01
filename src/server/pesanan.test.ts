@@ -31,9 +31,10 @@ import {
   buatPesananGratis,
   buatPesananSaldo,
 } from "./pesanan";
-import type { Qrispy } from "./qrispy";
-import { qrispySungguhan } from "./qrispy-sungguhan";
-import { qrispyTiruan } from "./qrispy-tiruan";
+import type { PembayaranQris } from "./pembayaran-qris";
+import { sayaBayarTiruan } from "./sayabayar-tiruan";
+import { rujukanQrisSayaBayar } from "./rujukan-sayabayar";
+import { buatAdaptorSayaBayar } from "./sayabayar-adaptor";
 import { selesaikanPesananBermasalah } from "./penyelesaian-bermasalah";
 import { ubahStatusMember } from "./status-member";
 import { sisipkanProduk } from "./uji-katalog";
@@ -50,10 +51,10 @@ afterAll(async () => {
 const akhiran = () => randomUUID().slice(0, 8);
 const emailUnik = () => `budi-${randomUUID()}@example.test`;
 
-/** Qrispy tiruan dengan Kode unik tetap, seperti contoh respons di docs/referensi/qrispy-api.md bagian 3. */
-function qrispyKodeUnik123(): Qrispy & {
-  buatQris: ReturnType<typeof vi.fn<Qrispy["buatQris"]>>;
-  batalkanQris: ReturnType<typeof vi.fn<Qrispy["batalkanQris"]>>;
+/** Saya Bayar tiruan dengan Kode unik tetap untuk menguji Total bayar. */
+function qrisKodeUnik123(): PembayaranQris & {
+  buatQris: ReturnType<typeof vi.fn<PembayaranQris["buatQris"]>>;
+  batalkanQris: ReturnType<typeof vi.fn<PembayaranQris["batalkanQris"]>>;
 } {
   return {
     buatQris: vi.fn(async ({ amount }) => ({
@@ -65,7 +66,7 @@ function qrispyKodeUnik123(): Qrispy & {
       gambarQr: "data:image/png;base64,iVBORw0KGgo=",
     })),
     batalkanQris: vi.fn(async () => {}),
-    cekStatusQris: qrispyTiruan.cekStatusQris,
+    cekStatusQris: sayaBayarTiruan.cekStatusQris,
   };
 }
 
@@ -124,13 +125,13 @@ function pesananDenganEmail(email: string) {
 }
 
 describe("buatPesanan (PRD §5.1, ADR-0004)", () => {
-  it("checkout Netflix Premium 1 Bulan membuat satu Pesanan Menunggu Pembayaran dengan rincian dari Qrispy", async () => {
+  it("checkout Netflix Premium 1 Bulan membuat satu Pesanan Menunggu Pembayaran dengan rincian dari Saya Bayar", async () => {
     const netflix = await netflixPremium();
     const email = emailUnik();
 
     const hasil = await buatPesanan(
       { varianId: netflix.satuBulan, email },
-      { qrispy: qrispyKodeUnik123() },
+      { pembayaranQris: qrisKodeUnik123() },
     );
 
     expect(hasil).toEqual({ hasil: "dibuat", tautan: expect.any(String) });
@@ -159,7 +160,7 @@ describe("buatPesanan (PRD §5.1, ADR-0004)", () => {
 
     await buatPesanan(
       { varianId: netflix.satuBulan, email },
-      { qrispy: qrispyKodeUnik123() },
+      { pembayaranQris: qrisKodeUnik123() },
     );
 
     const [{ nomorPesanan }] = await pesananDenganEmail(email);
@@ -177,14 +178,14 @@ describe("buatPesanan (PRD §5.1, ADR-0004)", () => {
     ).toEqual([{ nomorPesanan }]);
   });
 
-  // Issue T21 dan ADR-0004: pekerjaan latar pg-boss dijadwalkan pada waktu kedaluwarsa QRIS dari Qrispy.
+  // Issue T21 dan ADR-0004: pekerjaan latar pg-boss dijadwalkan pada waktu kedaluwarsa QRIS dari Saya Bayar.
   it("checkout menjadwalkan satu pekerjaan kedaluwarsa pada waktu kedaluwarsa Pesanan itu", async () => {
     const netflix = await netflixPremium();
     const email = emailUnik();
 
     await buatPesanan(
       { varianId: netflix.satuBulan, email },
-      { qrispy: qrispyKodeUnik123() },
+      { pembayaranQris: qrisKodeUnik123() },
     );
 
     const [{ id }] = await pesananDenganEmail(email);
@@ -199,7 +200,7 @@ describe("buatPesanan (PRD §5.1, ADR-0004)", () => {
 
     await buatPesanan(
       { varianId: netflix.satuBulan, email: emailUnik() },
-      { qrispy: qrispyKodeUnik123() },
+      { pembayaranQris: qrisKodeUnik123() },
     );
 
     expect(await bacaStokVarian(netflix.satuBulan)).toEqual({
@@ -214,7 +215,7 @@ describe("buatPesanan (PRD §5.1, ADR-0004)", () => {
     const email = emailUnik();
     const hasil = await buatPesanan(
       { varianId: netflix.satuBulan, email },
-      { qrispy: qrispyKodeUnik123() },
+      { pembayaranQris: qrisKodeUnik123() },
     );
     if (hasil.hasil !== "dibuat") throw new Error(hasil.hasil);
     const [{ nomorPesanan }] = await pesananDenganEmail(email);
@@ -247,17 +248,21 @@ describe("buatPesanan (PRD §5.1, ADR-0004)", () => {
     ).toBeNull();
   });
 
-  it("mengirim Harga jual sebagai amount dan Nomor Pesanan sebagai payment_reference ke Qrispy", async () => {
+  it("mengirim Harga jual, Nomor Pesanan, dan email Pembeli ke adaptor Saya Bayar", async () => {
     const netflix = await netflixPremium();
     const email = emailUnik();
-    const qrispy = qrispyKodeUnik123();
+    const pembayaranQris = qrisKodeUnik123();
 
-    await buatPesanan({ varianId: netflix.tigaBulan, email }, { qrispy });
+    await buatPesanan(
+      { varianId: netflix.tigaBulan, email },
+      { pembayaranQris },
+    );
 
     const [{ nomorPesanan }] = await pesananDenganEmail(email);
-    expect(qrispy.buatQris).toHaveBeenCalledExactlyOnceWith({
+    expect(pembayaranQris.buatQris).toHaveBeenCalledExactlyOnceWith({
       amount: 135000,
       paymentReference: nomorPesanan,
+      emailPembeli: email,
     });
   });
 
@@ -268,7 +273,7 @@ describe("buatPesanan (PRD §5.1, ADR-0004)", () => {
       [emailUnik(), emailUnik()].map((email) =>
         buatPesanan(
           { varianId: netflix.satuBulan, email },
-          { qrispy: qrispyKodeUnik123() },
+          { pembayaranQris: qrisKodeUnik123() },
         ),
       ),
     );
@@ -288,7 +293,7 @@ describe("buatPesanan (PRD §5.1, ADR-0004)", () => {
 
     await buatPesanan(
       { varianId: netflix.satuBulan, email },
-      { qrispy: qrispyKodeUnik123() },
+      { pembayaranQris: qrisKodeUnik123() },
     );
 
     const [{ id }] = await pesananDenganEmail(email);
@@ -310,23 +315,23 @@ describe("buatPesanan (PRD §5.1, ADR-0004)", () => {
     );
   });
 
-  it("Nomor Pesanan yang sudah dipakai dibuat ulang, dan QRIS untuk nomor itu dibatalkan", async () => {
+  it("Nomor Pesanan yang sudah dipakai dibuat ulang, tanpa panggilan pembatalan tagihan", async () => {
     const netflix = await netflixPremium();
     const emailPertama = emailUnik();
     await buatPesanan(
       { varianId: netflix.satuBulan, email: emailPertama },
-      { qrispy: qrispyKodeUnik123() },
+      { pembayaranQris: qrisKodeUnik123() },
     );
     const [{ nomorPesanan: nomorDipakai }] =
       await pesananDenganEmail(emailPertama);
     const nomorLain = nomorPesanan(randomBytes(6));
     const urutanNomor = [nomorDipakai, nomorLain];
-    const qrispy = qrispyKodeUnik123();
+    const pembayaranQris = qrisKodeUnik123();
     const email = emailUnik();
 
     const hasil = await buatPesanan(
       { varianId: netflix.satuBulan, email },
-      { qrispy, buatNomorPesanan: () => urutanNomor.shift() ?? "" },
+      { pembayaranQris, buatNomorPesanan: () => urutanNomor.shift() ?? "" },
     );
 
     expect(hasil).toMatchObject({ hasil: "dibuat" });
@@ -336,12 +341,8 @@ describe("buatPesanan (PRD §5.1, ADR-0004)", () => {
     expect(await pesananDenganEmail(emailPertama)).toMatchObject([
       { nomorPesanan: nomorDipakai },
     ]);
-    const [qrisNomorDipakai] = await Promise.all(
-      qrispy.buatQris.mock.results.map((r) => r.value),
-    );
-    expect(qrispy.batalkanQris).toHaveBeenCalledExactlyOnceWith(
-      qrisNomorDipakai.qrisId,
-    );
+    expect(pembayaranQris.buatQris).toHaveBeenCalledTimes(2);
+    expect(pembayaranQris.batalkanQris).not.toHaveBeenCalled();
   });
 
   // PRD §3.7: Produk atau Varian nonaktif tidak bisa dibeli.
@@ -359,12 +360,12 @@ describe("buatPesanan (PRD §5.1, ADR-0004)", () => {
     it(`checkout ${kasus} ditolak tanpa membuat QRIS maupun Pesanan`, async () => {
       const varianId = await siapkan();
       const email = emailUnik();
-      const qrispy = qrispyKodeUnik123();
+      const pembayaranQris = qrisKodeUnik123();
 
-      const hasil = await buatPesanan({ varianId, email }, { qrispy });
+      const hasil = await buatPesanan({ varianId, email }, { pembayaranQris });
 
       expect(hasil).toEqual({ hasil: "tidak-dijual" });
-      expect(qrispy.buatQris).not.toHaveBeenCalled();
+      expect(pembayaranQris.buatQris).not.toHaveBeenCalled();
       expect(await pesananDenganEmail(email)).toEqual([]);
     });
   }
@@ -373,12 +374,12 @@ describe("buatPesanan (PRD §5.1, ADR-0004)", () => {
   it("checkout Varian dengan Stok Varian 0 ditolak karena stok habis, tanpa membuat QRIS maupun Pesanan", async () => {
     const varianId = await disneyPlusSatuBulan({ Ditahan: 2, Terkirim: 1 });
     const email = emailUnik();
-    const qrispy = qrispyKodeUnik123();
+    const pembayaranQris = qrisKodeUnik123();
 
-    const hasil = await buatPesanan({ varianId, email }, { qrispy });
+    const hasil = await buatPesanan({ varianId, email }, { pembayaranQris });
 
     expect(hasil).toEqual({ hasil: "stok-habis" });
-    expect(qrispy.buatQris).not.toHaveBeenCalled();
+    expect(pembayaranQris.buatQris).not.toHaveBeenCalled();
     expect(await pesananDenganEmail(email)).toEqual([]);
   });
 
@@ -386,21 +387,21 @@ describe("buatPesanan (PRD §5.1, ADR-0004)", () => {
   // penahanan gagal, QRIS itu dibatalkan lewat adaptor (ADR-0004).
   it("dua checkout bersamaan untuk Varian yang tinggal punya 1 Item stok: tepat satu berhasil, yang lain ditolak karena stok habis", async () => {
     const varianId = await disneyPlusSatuBulan({ Tersedia: 1 });
-    const qrispy = qrispyKodeUnik123();
+    const pembayaranQris = qrisKodeUnik123();
     // QRIS baru terbit setelah kedua checkout memintanya, jadi keduanya sudah lolos pemeriksaan Stok
     // Varian sebelum salah satunya menahan Item stok itu.
-    const terbitkan = qrispy.buatQris.getMockImplementation()!;
+    const terbitkan = pembayaranQris.buatQris.getMockImplementation()!;
     let lepaskan = () => {};
     const keduanyaMeminta = new Promise<void>((r) => (lepaskan = r));
-    qrispy.buatQris.mockImplementation(async (permintaan) => {
-      if (qrispy.buatQris.mock.calls.length === 2) lepaskan();
+    pembayaranQris.buatQris.mockImplementation(async (permintaan) => {
+      if (pembayaranQris.buatQris.mock.calls.length === 2) lepaskan();
       await keduanyaMeminta;
       return terbitkan(permintaan);
     });
 
     const hasil = await Promise.all(
       [emailUnik(), emailUnik()].map((email) =>
-        buatPesanan({ varianId, email }, { qrispy }),
+        buatPesanan({ varianId, email }, { pembayaranQris }),
       ),
     );
 
@@ -416,29 +417,24 @@ describe("buatPesanan (PRD §5.1, ADR-0004)", () => {
         .from(itemStok)
         .where(eq(itemStok.varianId, varianId)),
     ).toEqual([{ status: "Ditahan", pesananId: dibuat[0].id }]);
-    const semuaQris = await Promise.all(
-      qrispy.buatQris.mock.results.map((r) => r.value),
-    );
-    const qrisDitolak = semuaQris.find((q) => q.qrisId !== dibuat[0].qrisId);
-    expect(qrispy.batalkanQris).toHaveBeenCalledExactlyOnceWith(
-      qrisDitolak?.qrisId,
-    );
+    expect(pembayaranQris.buatQris).toHaveBeenCalledTimes(2);
+    expect(pembayaranQris.batalkanQris).not.toHaveBeenCalled();
   });
 
-  // ADR-0004: bila Qrispy menolak atau tidak menjawab, tidak ada Pesanan yang tersisa.
-  it("bila adaptor Qrispy gagal, checkout gagal dan tidak ada Pesanan baru di database", async () => {
+  // ADR-0004: bila Saya Bayar menolak atau tidak menjawab, tidak ada Pesanan yang tersisa.
+  it("bila adaptor Saya Bayar gagal, checkout gagal dan tidak ada Pesanan baru di database", async () => {
     const netflix = await netflixPremium();
     const email = emailUnik();
-    const qrispyGagal: Qrispy = {
-      ...qrispyTiruan,
+    const qrisGagal: PembayaranQris = {
+      ...sayaBayarTiruan,
       buatQris: async () => {
-        throw new Error("Qrispy tiruan dibuat gagal: tidak menjawab");
+        throw new Error("Saya Bayar tiruan dibuat gagal: tidak menjawab");
       },
     };
 
     const hasil = await buatPesanan(
       { varianId: netflix.satuBulan, email },
-      { qrispy: qrispyGagal },
+      { pembayaranQris: qrisGagal },
     );
 
     expect(hasil).toEqual({ hasil: "qris-gagal" });
@@ -461,12 +457,14 @@ describe("buatPesanan (PRD §5.1, ADR-0004)", () => {
       }),
     ],
   ] as const) {
-    it(`bila ${kasus}, QRIS dibatalkan dan tidak ada Pesanan baru`, async () => {
+    it(`bila ${kasus}, tagihan tidak dipakai dan tidak ada Pesanan baru`, async () => {
       const netflix = await netflixPremium();
       const email = emailUnik();
       const qrisId = randomUUID();
-      const batalkanQris = vi.fn<Qrispy["batalkanQris"]>(async () => {});
-      const qrispyMeleset: Qrispy = {
+      const batalkanQris = vi.fn<PembayaranQris["batalkanQris"]>(
+        async () => {},
+      );
+      const qrisMeleset: PembayaranQris = {
         buatQris: async ({ amount }) => ({
           ...ubah(amount),
           qrisId,
@@ -474,16 +472,16 @@ describe("buatPesanan (PRD §5.1, ADR-0004)", () => {
           gambarQr: "data:image/png;base64,iVBORw0KGgo=",
         }),
         batalkanQris,
-        cekStatusQris: qrispyTiruan.cekStatusQris,
+        cekStatusQris: sayaBayarTiruan.cekStatusQris,
       };
 
       const hasil = await buatPesanan(
         { varianId: netflix.satuBulan, email },
-        { qrispy: qrispyMeleset },
+        { pembayaranQris: qrisMeleset },
       );
 
       expect(hasil).toEqual({ hasil: "qris-gagal" });
-      expect(batalkanQris).toHaveBeenCalledExactlyOnceWith(qrisId);
+      expect(batalkanQris).not.toHaveBeenCalled();
       expect(await pesananDenganEmail(email)).toEqual([]);
     });
   }
@@ -491,7 +489,7 @@ describe("buatPesanan (PRD §5.1, ADR-0004)", () => {
   it("pembatalan QRIS yang gagal tidak mengubah hasilnya: checkout tetap gagal tanpa Pesanan", async () => {
     const netflix = await netflixPremium();
     const email = emailUnik();
-    const qrispyMeleset: Qrispy = {
+    const qrisMeleset: PembayaranQris = {
       buatQris: async ({ amount }) => ({
         qrisId: randomUUID(),
         amount,
@@ -501,14 +499,14 @@ describe("buatPesanan (PRD §5.1, ADR-0004)", () => {
         gambarQr: "data:image/png;base64,iVBORw0KGgo=",
       }),
       batalkanQris: async () => {
-        throw new Error("Qrispy tiruan dibuat gagal: tidak menjawab");
+        throw new Error("Saya Bayar tiruan dibuat gagal: tidak menjawab");
       },
-      cekStatusQris: qrispyTiruan.cekStatusQris,
+      cekStatusQris: sayaBayarTiruan.cekStatusQris,
     };
 
     const hasil = await buatPesanan(
       { varianId: netflix.satuBulan, email },
-      { qrispy: qrispyMeleset },
+      { pembayaranQris: qrisMeleset },
     );
 
     expect(hasil).toEqual({ hasil: "qris-gagal" });
@@ -520,7 +518,7 @@ describe("buatPesanan (PRD §5.1, ADR-0004)", () => {
     const netflix = await netflixPremium();
     const hasil = await buatPesanan(
       { varianId: netflix.tigaBulan, email: emailUnik() },
-      { qrispy: qrispyKodeUnik123() },
+      { pembayaranQris: qrisKodeUnik123() },
     );
     if (hasil.hasil !== "dibuat") throw new Error(hasil.hasil);
 
@@ -542,47 +540,36 @@ describe("buatPesanan (PRD §5.1, ADR-0004)", () => {
 
 // PRD §5.4 ▶ Keputusan 2026-11-11: satu email hanya boleh punya 1 Pesanan Menunggu Pembayaran, dengan email
 // dibandingkan menurut §7.4. Browser tempat Pesanan dibuat memegang Tautan Pesanan-nya.
-// ADR-0004 dan issue T30: checkout dengan Qrispy sungguhan, yang fetch-nya disuntikkan dan menjawab dengan
-// contoh respons dari docs/referensi/qrispy-api.md. Qrispy sungguhan tidak pernah dipanggil; alamat dan
-// token di bawah hanya untuk test.
-describe("buatPesanan dengan Qrispy sungguhan (ADR-0004)", () => {
-  /** Qrispy sungguhan yang setiap permintaannya dijawab fetch tiruan dengan jawaban itu. */
-  const qrispySungguhanUji = (jawaban: () => Response) =>
-    qrispySungguhan({
-      alamatDasar: "https://qrispy.uji.example",
-      token: "token-uji-bukan-token-asli-9Hc4Lp",
-      fetch: async () => jawaban(),
+describe("buatPesanan melalui adaptor Saya Bayar dengan respons HTTP tiruan", () => {
+  const adaptorUji = (fetch: typeof globalThis.fetch) =>
+    buatAdaptorSayaBayar({
+      alamatDasar: "https://sayabayar.uji.example/v1",
+      alamatToko: "https://toko.uji.example",
+      kunciApi: "kunci-tiruan",
+      rahasiaWebhook: "rahasia-tiruan",
+      fetch,
+      catatGalat: () => {},
     });
 
-  /**
-   * Respons `201 Created` membuat QRIS dari uji sungguhan (referensi bagian 3 dan 9), untuk nominal
-   * Rp 10.000 dengan Kode unik Rp 281, dengan qris_id dan amount itu. qris_id contoh diganti yang acak,
-   * karena database ini dipakai bersama run sebelumnya.
-   */
-  const qrisBaru201 = (qrisId: string, amount: string) =>
+  const qrisBaru201 = (id: string, total: number) =>
     Response.json(
       {
-        status: "success",
-        message: "QRIS generated successfully",
         data: {
-          qris_id: qrisId,
-          qris_image_url: `https://api.qrispy.id/api/public/qris/${qrisId}/image`,
-          qris_image_base64: "data:image/png;base64,iVBORw0KGgo=",
-          amount,
-          requested_amount: 10000,
-          unique_id: 281,
-          merchant_name: "<nama merchant>",
-          expired_at: "2026-11-15T00:11:14+07:00",
-          expires_in_seconds: -898.897257,
-          payment_reference: "MIWE-7K3P9Q",
-          checkout_url: `https://qrispy.id/payment/${qrisId}`,
-          return_url: null,
+          id,
+          invoice_number: "TAGIHAN-UJI-1",
+          amount: 10000,
+          amount_to_pay: total,
+          unique_code: 281,
+          payment_url: `https://bayar.uji.example/${id}`,
+          status: "pending",
+          expired_at: "2026-12-31T10:15:00+07:00",
+          payment_channel: { qris_string: "muatan QRIS untuk tes saja" },
         },
       },
       { status: 201 },
     );
 
-  /** Varian 1 Bulan Rp 10.000 dengan 2 Item stok Tersedia, seharga nominal di referensi bagian 3. */
+  /** Varian 1 Bulan Rp 10.000 dengan 2 Item stok Tersedia. */
   async function varianSepuluhRibu() {
     const produkId = await sisipkanProduk({
       nama: `Spotify Premium ${akhiran()}`,
@@ -595,67 +582,49 @@ describe("buatPesanan dengan Qrispy sungguhan (ADR-0004)", () => {
     return id;
   }
 
-  it('contoh respons 201 dengan amount "10281.00" menjadi Pesanan dengan Kode unik Rp 281, Total bayar Rp 10.281, dan waktu kedaluwarsa dari Qrispy', async () => {
+  it("menyimpan referensi tagihan, Kode unik, Total bayar, waktu kedaluwarsa, dan PNG hasil enkode", async () => {
     const varianId = await varianSepuluhRibu();
     const email = emailUnik();
     const qrisId = randomUUID();
-    const qrispy = qrispySungguhanUji(() => qrisBaru201(qrisId, "10281.00"));
+    const pembayaranQris = adaptorUji(async () => qrisBaru201(qrisId, 10281));
 
-    const hasil = await buatPesanan({ varianId, email }, { qrispy });
+    const hasil = await buatPesanan({ varianId, email }, { pembayaranQris });
 
     expect(hasil).toEqual({ hasil: "dibuat", tautan: expect.any(String) });
     const tersimpan = await pesananDenganEmail(email);
     expect(tersimpan).toHaveLength(1);
     expect(tersimpan[0]).toMatchObject({
-      qrisId,
+      qrisId: rujukanQrisSayaBayar(qrisId),
       hargaJual: 10000,
       potonganVoucher: 0,
       kodeUnik: 281,
       totalBayar: 10281,
-      kedaluwarsaPada: new Date("2026-11-15T00:11:14+07:00"),
-      gambarQr: "data:image/png;base64,iVBORw0KGgo=",
+      kedaluwarsaPada: new Date("2026-12-31T10:15:00+07:00"),
+      gambarQr: expect.stringMatching(/^data:image\/png;base64,iVBORw0KGgo/),
     });
   });
 
-  // ADR-0004: pemeriksaan Total bayar berlaku pada nominal yang sudah dibaca. "10282.00" tidak sama dengan
-  // requested_amount 10000 + unique_id 281, jadi QRIS itu dibatalkan dan checkout gagal.
-  it('amount "10282.00" dengan requested_amount 10000 dan unique_id 281: QRIS dibatalkan, checkout gagal, tanpa Pesanan dan tanpa Item stok yang ditahan', async () => {
+  it("menolak tagihan yang nominalnya tidak cocok tanpa membatalkan lewat API atau menahan Item stok", async () => {
     const varianId = await varianSepuluhRibu();
     const email = emailUnik();
     const qrisId = randomUUID();
-    const fetch = vi.fn<typeof globalThis.fetch>(async (alamat) =>
-      String(alamat).endsWith("/cancel")
-        ? Response.json({
-            status: "success",
-            message: "QRIS cancelled successfully",
-          })
-        : qrisBaru201(qrisId, "10282.00"),
+    const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+      qrisBaru201(qrisId, 10282),
     );
-    const qrispy = qrispySungguhan({
-      alamatDasar: "https://qrispy.uji.example",
-      token: "token-uji-bukan-token-asli-9Hc4Lp",
-      fetch,
-    });
+    const pembayaranQris = adaptorUji(fetch);
 
-    const hasil = await buatPesanan({ varianId, email }, { qrispy });
+    const hasil = await buatPesanan({ varianId, email }, { pembayaranQris });
 
     expect(hasil).toEqual({ hasil: "qris-gagal" });
     expect(fetch.mock.calls.map(([alamat]) => String(alamat))).toEqual([
-      "https://qrispy.uji.example/api/payment/qris/generate",
-      `https://qrispy.uji.example/api/payment/qris/${qrisId}/cancel`,
+      "https://sayabayar.uji.example/v1/invoices",
     ]);
     expect(await pesananDenganEmail(email)).toEqual([]);
     expect((await bacaStokVarian(varianId)).stokVarian).toBe(2);
   });
 
-  // Qrispy bisa menolak QRIS walaupun nominalnya tidak melampaui batas toko.
-  for (const [kode, pesan] of [
-    [400, "Maximum QRIS amount is Rp 499,000 for security purposes."],
-    [401, "Invalid API token."],
-    [429, "Too many requests."],
-    [500, "Internal server error."],
-  ] as const) {
-    it(`HTTP ${kode} dari Qrispy: checkout gagal, tanpa Pesanan baru dan tanpa Item stok yang ditahan`, async () => {
+  for (const kode of [401, 422, 429, 500]) {
+    it(`HTTP ${kode} dari Saya Bayar menolak Checkout tanpa mengubah Pesanan atau Stok Varian`, async () => {
       const produkId = await sisipkanProduk({
         nama: `Canva Pro ${akhiran()}`,
         varian: [{ nama: "1 Tahun", hargaJual: 499000, Tersedia: 2 }],
@@ -665,11 +634,14 @@ describe("buatPesanan dengan Qrispy sungguhan (ADR-0004)", () => {
         .from(varian)
         .where(eq(varian.produkId, produkId));
       const email = emailUnik();
-      const qrispy = qrispySungguhanUji(() =>
-        Response.json({ status: "error", message: pesan }, { status: kode }),
+      const pembayaranQris = adaptorUji(async () =>
+        Response.json(
+          { error: { code: "UJI", message: "Galat uji" } },
+          { status: kode },
+        ),
       );
 
-      const hasil = await buatPesanan({ varianId, email }, { qrispy });
+      const hasil = await buatPesanan({ varianId, email }, { pembayaranQris });
 
       expect(hasil).toEqual({ hasil: "qris-gagal" });
       expect(await pesananDenganEmail(email)).toEqual([]);
@@ -684,7 +656,7 @@ describe("buatPesanan dengan email yang masih punya Pesanan Menunggu Pembayaran 
     const netflix = await netflixPremium();
     const hasil = await buatPesanan(
       { varianId: netflix.satuBulan, email },
-      { qrispy: qrispyKodeUnik123() },
+      { pembayaranQris: qrisKodeUnik123() },
     );
     if (hasil.hasil !== "dibuat") throw new Error(hasil.hasil);
     const [{ id }] = await db
@@ -706,7 +678,7 @@ describe("buatPesanan dengan email yang masih punya Pesanan Menunggu Pembayaran 
   it("dari browser yang memegang Tautan Pesanan-nya, email yang ditulis huruf besar diarahkan ke Pesanan itu tanpa QRIS baru", async () => {
     const email = emailUnik();
     const pertama = await checkoutPertama(email);
-    const qrispy = qrispyKodeUnik123();
+    const pembayaranQris = qrisKodeUnik123();
 
     const hasil = await buatPesanan(
       {
@@ -714,14 +686,14 @@ describe("buatPesanan dengan email yang masih punya Pesanan Menunggu Pembayaran 
         email: email.toUpperCase(),
         tautanDiBrowser: [tautanLain(), pertama.tautan],
       },
-      { qrispy },
+      { pembayaranQris },
     );
 
     expect(hasil).toEqual({
       hasil: "pesanan-menunggu-di-browser-ini",
       tautan: pertama.tautan,
     });
-    expect(qrispy.buatQris).not.toHaveBeenCalled();
+    expect(pembayaranQris.buatQris).not.toHaveBeenCalled();
     expect(await statusPesananDenganEmail(email, email.toUpperCase())).toEqual([
       { status: "Menunggu Pembayaran" },
     ]);
@@ -730,7 +702,7 @@ describe("buatPesanan dengan email yang masih punya Pesanan Menunggu Pembayaran 
   it("dari browser lain, checkout ditolak dengan waktu kedaluwarsa Pesanan itu, tanpa Tautan Pesanan, QRIS, maupun Pesanan baru", async () => {
     const email = emailUnik();
     const pertama = await checkoutPertama(email);
-    const qrispy = qrispyKodeUnik123();
+    const pembayaranQris = qrisKodeUnik123();
 
     const hasil = await buatPesanan(
       {
@@ -738,30 +710,26 @@ describe("buatPesanan dengan email yang masih punya Pesanan Menunggu Pembayaran 
         email: ` ${email.toUpperCase()} `,
         tautanDiBrowser: [tautanLain()],
       },
-      { qrispy },
+      { pembayaranQris },
     );
 
     expect(hasil).toEqual({
       hasil: "pesanan-menunggu-di-browser-lain",
       kedaluwarsaPada: new Date("2026-11-11T10:15:00+07:00"),
     });
-    expect(qrispy.buatQris).not.toHaveBeenCalled();
+    expect(pembayaranQris.buatQris).not.toHaveBeenCalled();
     expect(await statusPesananDenganEmail(email)).toEqual([
       { status: "Menunggu Pembayaran" },
     ]);
   });
 
   for (const [status, akhiri] of [
-    [
-      "Dibatalkan",
-      ({ tautan }: { tautan: string }) =>
-        batalkanPesanan(tautan, { qrispy: qrispyKodeUnik123() }),
-    ],
+    ["Dibatalkan", ({ tautan }: { tautan: string }) => batalkanPesanan(tautan)],
     [
       "Kedaluwarsa",
       ({ id }: { id: string }) =>
         prosesKedaluwarsaPesanan(id, {
-          qrispy: qrispyTiruan,
+          pembayaranQris: sayaBayarTiruan,
           sekarang: new Date("2026-11-11T10:15:00+07:00"),
         }),
     ],
@@ -773,7 +741,7 @@ describe("buatPesanan dengan email yang masih punya Pesanan Menunggu Pembayaran 
 
       const hasil = await buatPesanan(
         { varianId: pertama.netflix.satuBulan, email, tautanDiBrowser: [] },
-        { qrispy: qrispyKodeUnik123() },
+        { pembayaranQris: qrisKodeUnik123() },
       );
 
       expect(hasil).toEqual({ hasil: "dibuat", tautan: expect.any(String) });
@@ -786,14 +754,14 @@ describe("buatPesanan dengan email yang masih punya Pesanan Menunggu Pembayaran 
   it("dua checkout bersamaan dengan email yang sama menghasilkan paling banyak satu Pesanan Menunggu Pembayaran", async () => {
     const netflix = await netflixPremium();
     const email = emailUnik();
-    const qrispy = qrispyKodeUnik123();
+    const pembayaranQris = qrisKodeUnik123();
     // QRIS baru terbit setelah kedua checkout memintanya, jadi keduanya sudah lolos pemeriksaan sebelum
     // salah satunya menyimpan Pesanan.
-    const terbitkan = qrispy.buatQris.getMockImplementation()!;
+    const terbitkan = pembayaranQris.buatQris.getMockImplementation()!;
     let lepaskan = () => {};
     const keduanyaMeminta = new Promise<void>((r) => (lepaskan = r));
-    qrispy.buatQris.mockImplementation(async (permintaan) => {
-      if (qrispy.buatQris.mock.calls.length === 2) lepaskan();
+    pembayaranQris.buatQris.mockImplementation(async (permintaan) => {
+      if (pembayaranQris.buatQris.mock.calls.length === 2) lepaskan();
       await keduanyaMeminta;
       return terbitkan(permintaan);
     });
@@ -802,7 +770,7 @@ describe("buatPesanan dengan email yang masih punya Pesanan Menunggu Pembayaran 
       [email, email.toUpperCase()].map((tulisan) =>
         buatPesanan(
           { varianId: netflix.satuBulan, email: tulisan, tautanDiBrowser: [] },
-          { qrispy },
+          { pembayaranQris },
         ),
       ),
     );
@@ -818,13 +786,8 @@ describe("buatPesanan dengan email yang masih punya Pesanan Menunggu Pembayaran 
     expect(dibuat).toEqual([
       { qrisId: expect.any(String), status: "Menunggu Pembayaran" },
     ]);
-    const semuaQris = await Promise.all(
-      qrispy.buatQris.mock.results.map((r) => r.value),
-    );
-    const qrisDitolak = semuaQris.find((q) => q.qrisId !== dibuat[0].qrisId);
-    expect(qrispy.batalkanQris).toHaveBeenCalledExactlyOnceWith(
-      qrisDitolak?.qrisId,
-    );
+    expect(pembayaranQris.buatQris).toHaveBeenCalledTimes(2);
+    expect(pembayaranQris.batalkanQris).not.toHaveBeenCalled();
   });
 
   // ▶ Keputusan 2026-11-12 (#87): batas Pesanan menunggu didahulukan sebelum penolakan karena Stok Varian 0
@@ -835,7 +798,7 @@ describe("buatPesanan dengan email yang masih punya Pesanan Menunggu Pembayaran 
       const varianId = await disneyPlusSatuBulan({ Tersedia: 1 });
       const hasil = await buatPesanan(
         { varianId, email },
-        { qrispy: qrispyKodeUnik123() },
+        { pembayaranQris: qrisKodeUnik123() },
       );
       if (hasil.hasil !== "dibuat") throw new Error(hasil.hasil);
       expect((await bacaStokVarian(varianId)).stokVarian).toBe(0);
@@ -845,7 +808,7 @@ describe("buatPesanan dengan email yang masih punya Pesanan Menunggu Pembayaran 
     it("checkout lagi Varian itu dari browser yang memegang Tautan Pesanan-nya diarahkan ke Pesanan itu, tanpa QRIS baru", async () => {
       const email = emailUnik();
       const pertama = await tahanItemStokTerakhir(email);
-      const qrispy = qrispyKodeUnik123();
+      const pembayaranQris = qrisKodeUnik123();
 
       const hasil = await buatPesanan(
         {
@@ -853,14 +816,14 @@ describe("buatPesanan dengan email yang masih punya Pesanan Menunggu Pembayaran 
           email,
           tautanDiBrowser: [pertama.tautan],
         },
-        { qrispy },
+        { pembayaranQris },
       );
 
       expect(hasil).toEqual({
         hasil: "pesanan-menunggu-di-browser-ini",
         tautan: pertama.tautan,
       });
-      expect(qrispy.buatQris).not.toHaveBeenCalled();
+      expect(pembayaranQris.buatQris).not.toHaveBeenCalled();
       expect(await statusPesananDenganEmail(email)).toEqual([
         { status: "Menunggu Pembayaran" },
       ]);
@@ -869,18 +832,18 @@ describe("buatPesanan dengan email yang masih punya Pesanan Menunggu Pembayaran 
     it("checkout lagi Varian itu dari browser lain ditolak dengan waktu kedaluwarsa Pesanan itu, bukan karena stok habis, tanpa QRIS baru", async () => {
       const email = emailUnik();
       const { varianId } = await tahanItemStokTerakhir(email);
-      const qrispy = qrispyKodeUnik123();
+      const pembayaranQris = qrisKodeUnik123();
 
       const hasil = await buatPesanan(
         { varianId, email, tautanDiBrowser: [tautanLain()] },
-        { qrispy },
+        { pembayaranQris },
       );
 
       expect(hasil).toEqual({
         hasil: "pesanan-menunggu-di-browser-lain",
         kedaluwarsaPada: new Date("2026-11-11T10:15:00+07:00"),
       });
-      expect(qrispy.buatQris).not.toHaveBeenCalled();
+      expect(pembayaranQris.buatQris).not.toHaveBeenCalled();
       expect(await statusPesananDenganEmail(email)).toEqual([
         { status: "Menunggu Pembayaran" },
       ]);
@@ -889,15 +852,15 @@ describe("buatPesanan dengan email yang masih punya Pesanan Menunggu Pembayaran 
     it("email lain tanpa Pesanan menunggu yang checkout Varian itu tetap ditolak karena stok habis, tanpa QRIS", async () => {
       const { varianId } = await tahanItemStokTerakhir(emailUnik());
       const emailLain = emailUnik();
-      const qrispy = qrispyKodeUnik123();
+      const pembayaranQris = qrisKodeUnik123();
 
       const hasil = await buatPesanan(
         { varianId, email: emailLain, tautanDiBrowser: [] },
-        { qrispy },
+        { pembayaranQris },
       );
 
       expect(hasil).toEqual({ hasil: "stok-habis" });
-      expect(qrispy.buatQris).not.toHaveBeenCalled();
+      expect(pembayaranQris.buatQris).not.toHaveBeenCalled();
       expect(await pesananDenganEmail(emailLain)).toEqual([]);
     });
   });
@@ -905,14 +868,14 @@ describe("buatPesanan dengan email yang masih punya Pesanan Menunggu Pembayaran 
   it("dua checkout bersamaan dengan email yang sama untuk Varian yang tinggal punya 1 Item stok: yang kalah mendapat batas Pesanan menunggu, bukan stok habis", async () => {
     const varianId = await disneyPlusSatuBulan({ Tersedia: 1 });
     const email = emailUnik();
-    const qrispy = qrispyKodeUnik123();
+    const pembayaranQris = qrisKodeUnik123();
     // QRIS baru terbit setelah kedua checkout memintanya, jadi keduanya sudah lolos pemeriksaan sebelum
     // salah satunya menahan Item stok terakhir itu.
-    const terbitkan = qrispy.buatQris.getMockImplementation()!;
+    const terbitkan = pembayaranQris.buatQris.getMockImplementation()!;
     let lepaskan = () => {};
     const keduanyaMeminta = new Promise<void>((r) => (lepaskan = r));
-    qrispy.buatQris.mockImplementation(async (permintaan) => {
-      if (qrispy.buatQris.mock.calls.length === 2) lepaskan();
+    pembayaranQris.buatQris.mockImplementation(async (permintaan) => {
+      if (pembayaranQris.buatQris.mock.calls.length === 2) lepaskan();
       await keduanyaMeminta;
       return terbitkan(permintaan);
     });
@@ -921,7 +884,7 @@ describe("buatPesanan dengan email yang masih punya Pesanan Menunggu Pembayaran 
       [email, email.toUpperCase()].map((tulisan) =>
         buatPesanan(
           { varianId, email: tulisan, tautanDiBrowser: [] },
-          { qrispy },
+          { pembayaranQris },
         ),
       ),
     );
@@ -933,7 +896,7 @@ describe("buatPesanan dengan email yang masih punya Pesanan Menunggu Pembayaran 
     expect(await statusPesananDenganEmail(email, email.toUpperCase())).toEqual([
       { status: "Menunggu Pembayaran" },
     ]);
-    expect(qrispy.batalkanQris).toHaveBeenCalledOnce();
+    expect(pembayaranQris.batalkanQris).not.toHaveBeenCalled();
   });
 });
 
@@ -956,15 +919,15 @@ describe("buatPesanan dengan email Member nonaktif", () => {
     const netflix = await netflixPremium();
     const budi = await memberBudi();
     await ubahStatusMember({ idMember: budi.id, nonaktif: true });
-    const qrispy = qrispyKodeUnik123();
+    const pembayaranQris = qrisKodeUnik123();
 
     const hasil = await buatPesanan(
       { varianId: netflix.satuBulan, email: ` ${budi.email.toUpperCase()} ` },
-      { qrispy },
+      { pembayaranQris },
     );
 
     expect(hasil).toEqual({ hasil: "member-nonaktif" });
-    expect(qrispy.buatQris).not.toHaveBeenCalled();
+    expect(pembayaranQris.buatQris).not.toHaveBeenCalled();
     expect(
       await db
         .select({ id: pesanan.id })
@@ -980,7 +943,7 @@ describe("buatPesanan dengan email Member nonaktif", () => {
     const budi = await memberBudi();
     const pertama = await buatPesanan(
       { varianId: netflix.satuBulan, email: budi.email },
-      { qrispy: qrispyKodeUnik123() },
+      { pembayaranQris: qrisKodeUnik123() },
     );
     if (pertama.hasil !== "dibuat") throw new Error(pertama.hasil);
     await ubahStatusMember({ idMember: budi.id, nonaktif: true });
@@ -992,7 +955,7 @@ describe("buatPesanan dengan email Member nonaktif", () => {
           email: budi.email,
           tautanDiBrowser: [pertama.tautan],
         },
-        { qrispy: qrispyKodeUnik123() },
+        { pembayaranQris: qrisKodeUnik123() },
       ),
     ).toEqual({ hasil: "member-nonaktif" });
   });
@@ -1002,7 +965,7 @@ describe("buatPesanan dengan email Member nonaktif", () => {
     const budi = await memberBudi();
     const hasil = await buatPesanan(
       { varianId: netflix.satuBulan, email: budi.email },
-      { qrispy: qrispyKodeUnik123() },
+      { pembayaranQris: qrisKodeUnik123() },
     );
     if (hasil.hasil !== "dibuat") throw new Error(hasil.hasil);
     await ubahStatusMember({ idMember: budi.id, nonaktif: true });
@@ -1010,7 +973,7 @@ describe("buatPesanan dengan email Member nonaktif", () => {
 
     await prosesKabarPembayaran({
       qrisId: kolomQris(qrisId),
-      // Harga jual Rp 50.000 + Kode unik Rp 123 dari Qrispy tiruan di atas.
+      // Harga jual Rp 50.000 + Kode unik Rp 123 dari Saya Bayar tiruan di atas.
       nominalDiterima: 50123,
       waktuBayar: new Date("2026-11-11T10:05:00+07:00"),
     });
@@ -1044,7 +1007,7 @@ describe("bacaPesananLewatTautan (PRD §6.1, §6.2)", () => {
     const email = emailUnik();
     const hasil = await buatPesanan(
       { varianId, email },
-      { qrispy: qrispyKodeUnik123() },
+      { pembayaranQris: qrisKodeUnik123() },
     );
     if (hasil.hasil !== "dibuat") throw new Error(hasil.hasil);
     const [{ qrisId }] = await pesananDenganEmail(email);
@@ -1101,10 +1064,16 @@ describe("bacaPesananLewatTautan (PRD §6.1, §6.2)", () => {
 describe("Pesanan dengan beberapa Item stok", () => {
   it("QRIS menahan seluruh jumlah, menolak Pesanan yang berebut stok, dan mengirim Item stok sekali saja", async () => {
     const varianId = await disneyPlusSatuBulan({ Tersedia: 3 });
-    const qrispy = qrispyKodeUnik123();
+    const pembayaranQris = qrisKodeUnik123();
     const [a, b] = await Promise.all([
-      buatPesanan({ varianId, email: emailUnik(), jumlah: 3 }, { qrispy }),
-      buatPesanan({ varianId, email: emailUnik(), jumlah: 3 }, { qrispy }),
+      buatPesanan(
+        { varianId, email: emailUnik(), jumlah: 3 },
+        { pembayaranQris },
+      ),
+      buatPesanan(
+        { varianId, email: emailUnik(), jumlah: 3 },
+        { pembayaranQris },
+      ),
     ]);
     const selesai = [a, b].find((p) => p.hasil === "dibuat");
     if (!selesai) throw new Error("Tidak ada Pesanan yang dibuat.");
@@ -1152,22 +1121,22 @@ describe("Pesanan dengan beberapa Item stok", () => {
 
   it("QRIS telat tidak mengirim sebagian, dan Admin dapat mengirim seluruh jumlah setelah mengisi Item stok", async () => {
     const varianId = await disneyPlusSatuBulan({ Tersedia: 2 });
-    const qrispy = qrispyKodeUnik123();
+    const pembayaranQris = qrisKodeUnik123();
     const hasil = await buatPesanan(
       { varianId, email: emailUnik(), jumlah: 2 },
-      { qrispy },
+      { pembayaranQris },
     );
     if (hasil.hasil !== "dibuat") throw new Error(hasil.hasil);
     const [disimpan] = await db
       .select()
       .from(pesanan)
       .where(eq(pesanan.tautan, hasil.tautan));
-    await batalkanPesanan(hasil.tautan, { qrispy });
+    await batalkanPesanan(hasil.tautan);
     expect((await bacaStokVarian(varianId)).stokVarian).toBe(2);
 
     const lain = await buatPesanan(
       { varianId, email: emailUnik() },
-      { qrispy },
+      { pembayaranQris },
     );
     expect(lain.hasil).toBe("dibuat");
     await prosesKabarPembayaran({
@@ -1204,14 +1173,14 @@ describe("Pesanan dengan beberapa Item stok", () => {
 
   it("tagihan QRIS di atas batas ditolak tanpa menahan Item stok", async () => {
     const varianId = await disneyPlusSatuBulan({ Tersedia: 10 });
-    const qrispy = qrispyKodeUnik123();
+    const pembayaranQris = qrisKodeUnik123();
     expect(
       await buatPesanan(
         { varianId, email: emailUnik(), jumlah: 10 },
-        { qrispy },
+        { pembayaranQris },
       ),
     ).toEqual({ hasil: "qris-melebihi-batas" });
-    expect(qrispy.buatQris).not.toHaveBeenCalled();
+    expect(pembayaranQris.buatQris).not.toHaveBeenCalled();
     expect((await bacaStokVarian(varianId)).stokVarian).toBe(10);
   });
 

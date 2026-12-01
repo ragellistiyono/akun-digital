@@ -4,7 +4,7 @@ import { rupiahDariTeks } from "./rupiah";
 /** Nominal top up terkecil, dalam rupiah (PRD §15.3). */
 export const NOMINAL_TOP_UP_MINIMAL = 10_000;
 
-/** Nominal top up terbesar, dalam rupiah: batas QRIS Qrispy untuk merchant standar (PRD §15.3). */
+/** Batas Nominal top up QRIS, dalam rupiah (PRD §15.3). */
 export const NOMINAL_TOP_UP_MAKSIMAL = 499_000;
 
 export type AlasanIsianTopUp =

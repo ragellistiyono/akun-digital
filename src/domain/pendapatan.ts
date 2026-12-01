@@ -51,7 +51,7 @@ export function pendapatanPesanan({
 /**
  * Pendapatan dalam rentang itu: jumlah Pendapatan Pesanan Selesai yang dibayar dalam rentang itu, yaitu jumlah
  * (Harga jual − potongan voucher) (PRD §9.3 ▶ Keputusan 2026-11-23, tests/golden/pendapatan-tanpa-kode-unik.json).
- * Kode unik tidak dihitung dan biaya Qrispy tidak dipotong. Rentang null berarti sepanjang waktu. Hasilnya membawa
+ * Kode unik tidak dihitung dan biaya Saya Bayar tidak dipotong. Rentang null berarti sepanjang waktu. Hasilnya membawa
  * rentang dan Pesanan yang dihitung sebagai bahan hitungnya.
  */
 export function pendapatan<

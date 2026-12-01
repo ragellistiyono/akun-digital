@@ -5,11 +5,12 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { db, koneksi } from "./db";
 import { pesanan, riwayatStatusTopUp, topUp, user, varian } from "./db/schema";
+import { prosesKabarPembayaranTopUp } from "./kabar-pembayaran-top-up";
 import { prosesKedaluwarsaTopUp } from "./kedaluwarsa-top-up";
 import { jadwalKedaluwarsaTopUp } from "./pekerjaan-latar";
 import { buatPesanan } from "./pesanan";
-import type { Qrispy } from "./qrispy";
-import { bayarQrisTiruan, qrispyTiruan } from "./qrispy-tiruan";
+import type { PembayaranQris } from "./pembayaran-qris";
+import { bayarQrisTiruan, sayaBayarTiruan } from "./sayabayar-tiruan";
 import {
   bacaTopUpMember,
   bacaTopUpMenunggu,
@@ -19,7 +20,7 @@ import {
 import { sisipkanProduk } from "./uji-katalog";
 import { sisipkanMember } from "./uji-member";
 
-// Test integrasi Top up (T77, T78, PRD §15.3, §15.4) dengan database app_test dan Qrispy tiruan dari .env.ci, yang dipakai
+// Test integrasi Top up (T77, T78, PRD §15.3, §15.4) dengan database app_test dan Saya Bayar tiruan dari .env.ci, yang dipakai
 // bersama test lain. Setiap test memakai Member dengan email unik.
 afterAll(async () => {
   await koneksi.end();
@@ -40,38 +41,49 @@ async function memberBaru() {
 const KEDALUWARSA_PADA = new Date("2026-11-11T10:15:00+07:00");
 
 /**
- * Qrispy tiruan yang menerbitkan QRIS dengan Kode unik Rp 123 (contoh PRD §15.3) dan waktu kedaluwarsa 10.15.00.
+ * Saya Bayar tiruan yang menerbitkan QRIS dengan Kode unik Rp 123 (contoh PRD §15.3) dan waktu kedaluwarsa 10.15.00.
  * Setiap pembuatan, pembatalan, dan cek status QRIS tercatat.
  */
-function qrispyKodeUnik123() {
+function qrisKodeUnik123() {
   return {
-    buatQris: vi.fn<Qrispy["buatQris"]>(async (masukan) => ({
-      ...(await qrispyTiruan.buatQris(masukan)),
+    buatQris: vi.fn<PembayaranQris["buatQris"]>(async (masukan) => ({
+      ...(await sayaBayarTiruan.buatQris(masukan)),
       amount: masukan.amount + 123,
       uniqueId: 123,
       expiredAt: KEDALUWARSA_PADA,
     })),
-    batalkanQris: vi.fn<Qrispy["batalkanQris"]>(qrispyTiruan.batalkanQris),
-    cekStatusQris: vi.fn<Qrispy["cekStatusQris"]>(qrispyTiruan.cekStatusQris),
-  } satisfies Qrispy;
+    batalkanQris: vi.fn<PembayaranQris["batalkanQris"]>(
+      sayaBayarTiruan.batalkanQris,
+    ),
+    cekStatusQris: vi.fn<PembayaranQris["cekStatusQris"]>(
+      sayaBayarTiruan.cekStatusQris,
+    ),
+  } satisfies PembayaranQris;
 }
 
 describe("buatTopUp", () => {
-  it("Top up Rp 10.000 menerbitkan QRIS dengan Nomor Top up sebagai payment_reference, lalu Total bayar = Nominal top up + Kode unik", async () => {
-    const { id } = await memberBaru();
-    const qrispy = qrispyKodeUnik123();
+  it("Top up meneruskan nomor, nama dan email Member lalu menambahkan Kode unik ke Total bayar", async () => {
+    const { id, email } = await memberBaru();
+    const pembayaranQris = qrisKodeUnik123();
 
     const hasil = await buatTopUp(
-      { idMember: id, nominal: "10000" },
-      { qrispy },
+      {
+        idMember: id,
+        nominal: "10000",
+        emailPembeli: email,
+        namaPembeli: "Budi",
+      },
+      { pembayaranQris },
     );
 
     expect(hasil.hasil).toBe("dibuat");
     if (hasil.hasil !== "dibuat") return;
     expect(hasil.nomorTopUp).toMatch(/^TOPUP-[A-Z2-9]{6}$/);
-    expect(qrispy.buatQris).toHaveBeenCalledExactlyOnceWith({
+    expect(pembayaranQris.buatQris).toHaveBeenCalledExactlyOnceWith({
       amount: 10000,
       paymentReference: hasil.nomorTopUp,
+      emailPembeli: email,
+      namaPembeli: "Budi",
     });
 
     const dibaca = await bacaTopUpMember({
@@ -103,11 +115,11 @@ describe("buatTopUp", () => {
     expect(await jadwalKedaluwarsaTopUp(topUpId)).toEqual([KEDALUWARSA_PADA]);
   });
 
-  it("Qrispy tiruan bawaan menerbitkan QRIS Top up dengan Kode unik Rp 1–499", async () => {
+  it("Saya Bayar tiruan bawaan menerbitkan QRIS Top up dengan Kode unik Rp 1–499", async () => {
     const { id } = await memberBaru();
     const hasil = await buatTopUp(
       { idMember: id, nominal: "50.000" },
-      { qrispy: qrispyTiruan },
+      { pembayaranQris: sayaBayarTiruan },
     );
     if (hasil.hasil !== "dibuat") throw new Error(hasil.hasil);
     const dibaca = await bacaTopUpMember({
@@ -123,12 +135,12 @@ describe("buatTopUp", () => {
 /** Top up Menunggu Pembayaran baru milik Member itu, beserta id dan qris_id-nya. */
 async function topUpBaru(
   idMember: string,
-  qrispy: Qrispy,
+  pembayaranQris: PembayaranQris,
   { sekarang }: { sekarang?: Date } = {},
 ) {
   const hasil = await buatTopUp(
     { idMember, nominal: "10000" },
-    { qrispy, sekarang },
+    { pembayaranQris, sekarang },
   );
   if (hasil.hasil !== "dibuat") throw new Error(`Top up gagal: ${hasil.hasil}`);
   const [baris] = await db
@@ -178,28 +190,28 @@ describe("satu Top up menunggu per Member (PRD §15.3)", () => {
   // UAT-O3 langkah 2.
   it("Top up kedua selagi Top up Rp 10.000 masih menunggu mengarah ke Top up pertama, tanpa QRIS dan Top up baru", async () => {
     const { id } = await memberBaru();
-    const qrispy = qrispyKodeUnik123();
-    const pertama = await topUpBaru(id, qrispy);
+    const pembayaranQris = qrisKodeUnik123();
+    const pertama = await topUpBaru(id, pembayaranQris);
 
     const kedua = await buatTopUp(
       { idMember: id, nominal: "20000" },
-      { qrispy },
+      { pembayaranQris },
     );
 
     expect(kedua).toEqual({
       hasil: "menunggu",
       nomorTopUp: pertama.nomorTopUp,
     });
-    expect(qrispy.buatQris).toHaveBeenCalledTimes(1);
+    expect(pembayaranQris.buatQris).toHaveBeenCalledTimes(1);
     expect(await jumlahTopUp(id)).toBe(1);
   });
 
   it("dua Bayar dengan QRIS bersamaan menghasilkan satu Top up", async () => {
     const { id } = await memberBaru();
-    const qrispy = qrispyKodeUnik123();
+    const pembayaranQris = qrisKodeUnik123();
     const [a, b] = await Promise.all([
-      buatTopUp({ idMember: id, nominal: "10000" }, { qrispy }),
-      buatTopUp({ idMember: id, nominal: "20000" }, { qrispy }),
+      buatTopUp({ idMember: id, nominal: "10000" }, { pembayaranQris }),
+      buatTopUp({ idMember: id, nominal: "20000" }, { pembayaranQris }),
     ]);
     expect(await jumlahTopUp(id)).toBe(1);
     const nomor = [a, b].map((h) => ("nomorTopUp" in h ? h.nomorTopUp : null));
@@ -219,12 +231,12 @@ describe("satu Top up menunggu per Member (PRD §15.3)", () => {
 
     const dipesan = await buatPesanan(
       { varianId, email, member: true },
-      { qrispy: qrispyTiruan },
+      { pembayaranQris: sayaBayarTiruan },
     );
     expect(dipesan.hasil).toBe("dibuat");
     const diTopUp = await buatTopUp(
       { idMember: id, nominal: "10000" },
-      { qrispy: qrispyTiruan },
+      { pembayaranQris: sayaBayarTiruan },
     );
     expect(diTopUp.hasil).toBe("dibuat");
 
@@ -246,12 +258,14 @@ describe("isian Top up yang ditolak", () => {
     "nominal %j ditolak dengan alasan %s tanpa QRIS",
     async (nominal, alasan) => {
       const { id } = await memberBaru();
-      const qrispy = qrispyKodeUnik123();
-      expect(await buatTopUp({ idMember: id, nominal }, { qrispy })).toEqual({
+      const pembayaranQris = qrisKodeUnik123();
+      expect(
+        await buatTopUp({ idMember: id, nominal }, { pembayaranQris }),
+      ).toEqual({
         hasil: "ditolak",
         alasan,
       });
-      expect(qrispy.buatQris).not.toHaveBeenCalled();
+      expect(pembayaranQris.buatQris).not.toHaveBeenCalled();
       expect(await jumlahTopUp(id)).toBe(0);
     },
   );
@@ -261,7 +275,7 @@ describe("bacaTopUpMember", () => {
   it("Member lain tidak bisa membaca Top up itu", async () => {
     const pemilik = await memberBaru();
     const lain = await memberBaru();
-    const dibuat = await topUpBaru(pemilik.id, qrispyKodeUnik123());
+    const dibuat = await topUpBaru(pemilik.id, qrisKodeUnik123());
     expect(
       await bacaTopUpMember({
         nomorTopUp: dibuat.nomorTopUp,
@@ -272,18 +286,15 @@ describe("bacaTopUpMember", () => {
 });
 
 describe("batalkanTopUp (PRD §15.3, §5.8)", () => {
-  it("membatalkan QRIS di Qrispy, lalu Top up menjadi Dibatalkan dengan pelaku Member", async () => {
+  it("membatalkan Top up secara lokal dan mencatat Member sebagai pelaku", async () => {
     const { id } = await memberBaru();
-    const qrispy = qrispyKodeUnik123();
-    const dibuat = await topUpBaru(id, qrispy);
+    const pembayaranQris = qrisKodeUnik123();
+    const dibuat = await topUpBaru(id, pembayaranQris);
 
     expect(
-      await batalkanTopUp(
-        { nomorTopUp: dibuat.nomorTopUp, idMember: id },
-        { qrispy },
-      ),
+      await batalkanTopUp({ nomorTopUp: dibuat.nomorTopUp, idMember: id }),
     ).toEqual({ hasil: "dibatalkan" });
-    expect(qrispy.batalkanQris).toHaveBeenCalledExactlyOnceWith(dibuat.qrisId);
+    expect(pembayaranQris.batalkanQris).not.toHaveBeenCalled();
     expect(await statusDanRiwayat(dibuat.id)).toEqual({
       status: "Dibatalkan",
       riwayat: [
@@ -294,87 +305,62 @@ describe("batalkanTopUp (PRD §15.3, §5.8)", () => {
 
     // Setelah dibatalkan, Member boleh top up lagi.
     expect(
-      (await buatTopUp({ idMember: id, nominal: "10000" }, { qrispy })).hasil,
+      (await buatTopUp({ idMember: id, nominal: "10000" }, { pembayaranQris }))
+        .hasil,
     ).toBe("dibuat");
   });
 
-  it("Member lain tidak bisa membatalkan Top up itu, dan Qrispy tidak dimintai pembatalan", async () => {
+  it("Member lain tidak bisa membatalkan Top up", async () => {
     const pemilik = await memberBaru();
     const lain = await memberBaru();
-    const qrispy = qrispyKodeUnik123();
-    const dibuat = await topUpBaru(pemilik.id, qrispy);
+    const pembayaranQris = qrisKodeUnik123();
+    const dibuat = await topUpBaru(pemilik.id, pembayaranQris);
     expect(
-      await batalkanTopUp(
-        { nomorTopUp: dibuat.nomorTopUp, idMember: lain.id },
-        { qrispy },
-      ),
+      await batalkanTopUp({ nomorTopUp: dibuat.nomorTopUp, idMember: lain.id }),
     ).toEqual({ hasil: "tidak-ditemukan" });
-    expect(qrispy.batalkanQris).not.toHaveBeenCalled();
+    expect(pembayaranQris.batalkanQris).not.toHaveBeenCalled();
     expect((await statusDanRiwayat(dibuat.id)).status).toBe(
       "Menunggu Pembayaran",
     );
   });
 
-  // Issue T78: Top up yang pembatalannya ditolak karena sudah dibayar diproses sebagai sudah dibayar (PRD §15.3).
-  it("bila Qrispy menolak karena tagihan sudah dibayar, Top up diproses sebagai sudah dibayar: Berhasil dengan pelaku Qrispy, dan saldo bertambah Rp 10.000", async () => {
-    const { id } = await memberBaru();
-    const qrispy = qrispyKodeUnik123();
-    const dibuat = await topUpBaru(id, qrispy);
-    bayarQrisTiruan({ qrisId: dibuat.qrisId, amount: 10123 });
-    vi.spyOn(console, "error").mockImplementation(() => {});
+  it.each([
+    { nominalDiterima: 10123, status: "Berhasil", saldoAkhir: 10000 },
+    { nominalDiterima: 10000, status: "Bermasalah", saldoAkhir: 0 },
+  ] as const)(
+    "pembayaran terlambat Rp $nominalDiterima menjadikan Top up $status tanpa menghitung Kode unik sebagai Saldo",
+    async ({ nominalDiterima, status, saldoAkhir }) => {
+      const { id } = await memberBaru();
+      const pembayaranQris = qrisKodeUnik123();
+      const dibuat = await topUpBaru(id, pembayaranQris);
+      const isian = { nomorTopUp: dibuat.nomorTopUp, idMember: id };
+      expect(await batalkanTopUp(isian)).toEqual({ hasil: "dibatalkan" });
+      expect(await batalkanTopUp(isian)).toEqual({
+        hasil: "tidak-bisa-dibatalkan",
+      });
+      expect(await saldo(id)).toBe(0);
+      expect(pembayaranQris.cekStatusQris).not.toHaveBeenCalled();
+      expect(pembayaranQris.batalkanQris).not.toHaveBeenCalled();
 
-    expect(
-      await batalkanTopUp(
-        { nomorTopUp: dibuat.nomorTopUp, idMember: id },
-        { qrispy },
-      ),
-    ).toEqual({ hasil: "sudah-dibayar" });
-    expect(await statusDanRiwayat(dibuat.id)).toEqual({
-      status: "Berhasil",
-      riwayat: [
-        { status: "Menunggu Pembayaran", pelaku: "Member" },
-        { status: "Berhasil", pelaku: "Qrispy" },
-      ],
-    });
-    expect(await saldo(id)).toBe(10000);
-  });
+      const kabar = {
+        qrisId: dibuat.qrisId,
+        nominalDiterima,
+        waktuBayar: new Date(),
+      };
+      await prosesKabarPembayaranTopUp(kabar);
+      await prosesKabarPembayaranTopUp(kabar);
 
-  it("bila Qrispy menolak karena tagihan sudah dibayar dengan nominal kurang, Top up menjadi Bermasalah dan saldo tidak berubah", async () => {
-    const { id } = await memberBaru();
-    const qrispy = qrispyKodeUnik123();
-    const dibuat = await topUpBaru(id, qrispy);
-    bayarQrisTiruan({ qrisId: dibuat.qrisId, amount: 10000 });
-    vi.spyOn(console, "error").mockImplementation(() => {});
-
-    expect(
-      await batalkanTopUp(
-        { nomorTopUp: dibuat.nomorTopUp, idMember: id },
-        { qrispy },
-      ),
-    ).toEqual({ hasil: "sudah-dibayar" });
-    expect((await statusDanRiwayat(dibuat.id)).status).toBe("Bermasalah");
-    expect(await saldo(id)).toBe(0);
-  });
-
-  it("bila Qrispy tidak membatalkan dan status QRIS-nya masih pending, pembatalan gagal", async () => {
-    const { id } = await memberBaru();
-    const qrispy = qrispyKodeUnik123();
-    const dibuat = await topUpBaru(id, qrispy);
-    qrispy.batalkanQris.mockRejectedValueOnce(
-      new Error("Qrispy tidak menjawab"),
-    );
-    vi.spyOn(console, "error").mockImplementation(() => {});
-
-    expect(
-      await batalkanTopUp(
-        { nomorTopUp: dibuat.nomorTopUp, idMember: id },
-        { qrispy },
-      ),
-    ).toEqual({ hasil: "gagal" });
-    expect((await statusDanRiwayat(dibuat.id)).status).toBe(
-      "Menunggu Pembayaran",
-    );
-  });
+      expect(await saldo(id)).toBe(saldoAkhir);
+      expect(await statusDanRiwayat(dibuat.id)).toEqual({
+        status,
+        riwayat: [
+          { status: "Menunggu Pembayaran", pelaku: "Member" },
+          { status: "Dibatalkan", pelaku: "Member" },
+          { status, pelaku: "Saya Bayar" },
+        ],
+      });
+    },
+  );
 });
 
 describe("prosesKedaluwarsaTopUp (PRD §15.3, §5.8)", () => {
@@ -382,27 +368,31 @@ describe("prosesKedaluwarsaTopUp (PRD §15.3, §5.8)", () => {
 
   it("Top up dengan waktu kedaluwarsa 10.15.00 masih menunggu pukul 10.14.59, dan Kedaluwarsa pukul 10.15.00 dengan pelaku Sistem", async () => {
     const { id } = await memberBaru();
-    const qrispy = qrispyKodeUnik123();
-    const dibuat = await topUpBaru(id, qrispy, { sekarang: pukul("10:00:00") });
+    const pembayaranQris = qrisKodeUnik123();
+    const dibuat = await topUpBaru(id, pembayaranQris, {
+      sekarang: pukul("10:00:00"),
+    });
 
     expect(
       await prosesKedaluwarsaTopUp(dibuat.id, {
-        qrispy,
+        pembayaranQris,
         sekarang: pukul("10:14:59"),
       }),
     ).toEqual({
       hasil: "belum-kedaluwarsa",
       kedaluwarsaPada: KEDALUWARSA_PADA,
     });
-    expect(qrispy.cekStatusQris).not.toHaveBeenCalled();
+    expect(pembayaranQris.cekStatusQris).not.toHaveBeenCalled();
 
     expect(
       await prosesKedaluwarsaTopUp(dibuat.id, {
-        qrispy,
+        pembayaranQris,
         sekarang: pukul("10:15:00"),
       }),
     ).toEqual({ hasil: "kedaluwarsa" });
-    expect(qrispy.cekStatusQris).toHaveBeenCalledExactlyOnceWith(dibuat.qrisId);
+    expect(pembayaranQris.cekStatusQris).toHaveBeenCalledExactlyOnceWith(
+      dibuat.qrisId,
+    );
     expect(await statusDanRiwayat(dibuat.id)).toEqual({
       status: "Kedaluwarsa",
       riwayat: [
@@ -414,22 +404,41 @@ describe("prosesKedaluwarsaTopUp (PRD §15.3, §5.8)", () => {
     // Pekerjaan yang terulang tidak mengubah apa pun lagi.
     expect(
       await prosesKedaluwarsaTopUp(dibuat.id, {
-        qrispy,
+        pembayaranQris,
         sekarang: pukul("10:20:00"),
       }),
     ).toEqual({ hasil: "tidak-berubah" });
   });
 
   // Issue T78: QRIS yang ternyata sudah dibayar saat kedaluwarsa diproses sebagai sudah dibayar.
-  it("bila status QRIS-nya paid saat kedaluwarsa, Top up diproses sebagai sudah dibayar: Berhasil dengan pelaku Qrispy, dan saldo bertambah Rp 10.000", async () => {
+  it("mencatat Dibatalkan tanpa menambah Saldo bila Saya Bayar telah membatalkan tagihan", async () => {
     const { id } = await memberBaru();
-    const qrispy = qrispyKodeUnik123();
-    const dibuat = await topUpBaru(id, qrispy, { sekarang: pukul("10:00:00") });
+    const pembayaranQris = qrisKodeUnik123();
+    const dibuat = await topUpBaru(id, pembayaranQris);
+    pembayaranQris.cekStatusQris.mockResolvedValueOnce({
+      paymentStatus: "cancelled",
+    });
+    expect(
+      await prosesKedaluwarsaTopUp(dibuat.id, {
+        pembayaranQris,
+        sekarang: pukul("10:15:00"),
+      }),
+    ).toEqual({ hasil: "dibatalkan" });
+    expect((await statusDanRiwayat(dibuat.id)).status).toBe("Dibatalkan");
+    expect(await saldo(id)).toBe(0);
+  });
+
+  it("bila status QRIS-nya paid saat kedaluwarsa, Top up diproses sebagai sudah dibayar: Berhasil dengan pelaku Saya Bayar, dan saldo bertambah Rp 10.000", async () => {
+    const { id } = await memberBaru();
+    const pembayaranQris = qrisKodeUnik123();
+    const dibuat = await topUpBaru(id, pembayaranQris, {
+      sekarang: pukul("10:00:00"),
+    });
     bayarQrisTiruan({ qrisId: dibuat.qrisId, amount: 10123 });
 
     expect(
       await prosesKedaluwarsaTopUp(dibuat.id, {
-        qrispy,
+        pembayaranQris,
         sekarang: pukul("10:15:00"),
       }),
     ).toEqual({ hasil: "diproses-sebagai-dibayar" });
@@ -437,24 +446,24 @@ describe("prosesKedaluwarsaTopUp (PRD §15.3, §5.8)", () => {
       status: "Berhasil",
       riwayat: [
         { status: "Menunggu Pembayaran", pelaku: "Member" },
-        { status: "Berhasil", pelaku: "Qrispy" },
+        { status: "Berhasil", pelaku: "Saya Bayar" },
       ],
     });
     expect(await saldo(id)).toBe(10000);
   });
 
-  it("tetap Kedaluwarsa tepat waktu bila cek status Qrispy gagal", async () => {
+  it("tetap Kedaluwarsa tepat waktu bila cek status Saya Bayar gagal", async () => {
     const { id } = await memberBaru();
-    const qrispy = qrispyKodeUnik123();
-    const dibuat = await topUpBaru(id, qrispy);
-    qrispy.cekStatusQris.mockRejectedValueOnce(
-      new Error("Qrispy tidak menjawab"),
+    const pembayaranQris = qrisKodeUnik123();
+    const dibuat = await topUpBaru(id, pembayaranQris);
+    pembayaranQris.cekStatusQris.mockRejectedValueOnce(
+      new Error("Saya Bayar tidak menjawab"),
     );
     vi.spyOn(console, "error").mockImplementation(() => {});
 
     expect(
       await prosesKedaluwarsaTopUp(dibuat.id, {
-        qrispy,
+        pembayaranQris,
         sekarang: pukul("10:15:00"),
       }),
     ).toEqual({ hasil: "kedaluwarsa" });
@@ -468,17 +477,14 @@ describe("bacaTopUpMenunggu", () => {
     const { id } = await memberBaru();
     expect(await bacaTopUpMenunggu(id)).toBeNull();
 
-    const qrispy = qrispyKodeUnik123();
-    const dibuat = await topUpBaru(id, qrispy);
+    const pembayaranQris = qrisKodeUnik123();
+    const dibuat = await topUpBaru(id, pembayaranQris);
     expect(await bacaTopUpMenunggu(id)).toEqual({
       nomorTopUp: dibuat.nomorTopUp,
       nominalTopUp: 10000,
     });
 
-    await batalkanTopUp(
-      { nomorTopUp: dibuat.nomorTopUp, idMember: id },
-      { qrispy },
-    );
+    await batalkanTopUp({ nomorTopUp: dibuat.nomorTopUp, idMember: id });
     expect(await bacaTopUpMenunggu(id)).toBeNull();
   });
 });

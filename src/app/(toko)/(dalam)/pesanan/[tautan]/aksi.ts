@@ -13,17 +13,9 @@ export type KeadaanPembatalan = { galat?: string };
 const PESAN_TAUTAN_TIDAK_DIKENAL =
   "Tautan Pesanan ini tidak dikenal, jadi tidak ada Pesanan yang dibatalkan. Buka lagi Pesanan Anda lewat Tautan Pesanan-nya, lalu tekan Batalkan.";
 
-const PESAN_GAGAL =
-  "Pesanan belum bisa dibatalkan karena Qrispy belum membatalkan QRIS-nya, jadi Pesanan masih Menunggu Pembayaran. Tekan Batalkan sekali lagi untuk mencoba lagi.";
-
 /**
- * Tombol "Batalkan" di Halaman bayar (PRD §5.6, §5.8): Pembeli membatalkan Pesanan di Tautan Pesanan itu.
- * Setelah Pesanan Dibatalkan, diproses sebagai sudah dibayar, atau ternyata sudah tidak Menunggu
- * Pembayaran, halaman di Tautan Pesanan itu dibuka lagi dengan status terbarunya. Bila
- * pesanSudahDibayarTampil menentukan pesan sudah dibayar tampil, halaman itu dibuka dengan tanda di
- * alamatnya, supaya Halaman Pesanan Selesai menjelaskan kenapa Pesanan tidak dibatalkan (▶ Keputusan
- * 2026-11-12 #87 dan #99). Bila pembatalannya gagal, Pembeli melihat pesan gagal dan Pesanan tetap
- * Menunggu Pembayaran.
+ * Tombol "Batalkan" menutup Pesanan secara lokal, lalu membuka kembali halaman dengan status terbaru.
+ * Bila pembayaran lebih dulu diproses dan Pesanan sudah Selesai, Pembeli mendapat penjelasan sekali.
  */
 export async function aksiBatalkanPesanan(
   _sebelumnya: KeadaanPembatalan,
@@ -38,7 +30,6 @@ export async function aksiBatalkanPesanan(
   if (pembatalan.hasil === "tidak-ditemukan") {
     return { galat: PESAN_TAUTAN_TIDAK_DIKENAL };
   }
-  if (pembatalan.hasil === "gagal") return { galat: PESAN_GAGAL };
   // Halaman yang sama dibuat ulang di server tanpa menambah riwayat browser.
   const tanda = pesanSudahDibayarTampil(pembatalan)
     ? `?${TANDA_SUDAH_DIBAYAR.nama}=${TANDA_SUDAH_DIBAYAR.nilai}`

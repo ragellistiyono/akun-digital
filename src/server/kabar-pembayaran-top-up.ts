@@ -1,6 +1,5 @@
-// Kabar pembayaran dari Qrispy untuk Top up (PRD §15.4, §15.5, ADR-0004). Semua jalur kabar pembayaran Top up, yaitu
-// cek status yang dipicu webhook, cek status dari Halaman bayar Top up, cek status saat kedaluwarsa, dan pembatalan
-// yang ditolak karena sudah dibayar, memanggil satu pemroses yang sama. Status baru, tambahan saldo, dan Biaya
+// Kabar pembayaran dari Saya Bayar untuk Top up (PRD §15.4, §15.5, ADR-0004). Cek status yang dipicu
+// webhook, halaman bayar, atau pekerja kedaluwarsa memanggil pemroses yang sama. Status baru, tambahan saldo, dan Biaya
 // transaksi-nya ditentukan hasilKabarPembayaranTopUp di src/domain/kabar-pembayaran-top-up.ts; perpindahan status
 // yang boleh ada di src/domain/status-top-up.ts.
 import { and, eq } from "drizzle-orm";
@@ -8,6 +7,7 @@ import { and, eq } from "drizzle-orm";
 import { hasilKabarPembayaranTopUp } from "@/domain/kabar-pembayaran-top-up";
 import { perpindahanStatusTopUp } from "@/domain/status-top-up";
 
+import { jadikanTopUpQrisBerakhir } from "./akhir-pembayaran-qris";
 import { db } from "./db";
 import { riwayatSaldo, riwayatStatusTopUp, topUp, user } from "./db/schema";
 import {
@@ -17,7 +17,11 @@ import {
   PELAKU_KABAR_PEMBAYARAN,
 } from "./kabar-pembayaran";
 import { bacaPengaturanBiayaTransaksi } from "./pengaturan-toko";
-import { qrispyAktif, type Qrispy, type StatusQris } from "./qrispy";
+import {
+  pembayaranQrisAktif,
+  type PembayaranQris,
+  type StatusQris,
+} from "./pembayaran-qris";
 
 /** Jenis baris Riwayat saldo untuk Top up yang Berhasil (PRD §15.2). */
 const JENIS_TOP_UP = "Top up";
@@ -33,7 +37,7 @@ const JENIS_TOP_UP = "Top up";
  * - Top up mencatat waktu bayar, nominal diterima, dan Biaya transaksi-nya, juga bila Top up menjadi Bermasalah.
  * - Top up Berhasil menambah saldo Member sebesar Nominal top up dan menulis satu baris Riwayat saldo jenis Top up
  *   dengan Nomor Top up sebagai rujukannya (PRD §15.2).
- * - Riwayat status Top up mendapat satu baris baru dengan pelaku Qrispy.
+ * - Riwayat status Top up mendapat satu baris baru dengan pelaku Saya Bayar.
  *
  * Waktu "sekarang" untuk Riwayat status dan Riwayat saldo bisa diganti untuk test.
  */
@@ -140,17 +144,16 @@ export async function teruskanStatusDibayarTopUp(
 }
 
 /**
- * Jalur cek status Top up (ADR-0004): menanyakan status QRIS Top up Menunggu Pembayaran milik Member itu ke Qrispy
- * lewat adaptor, paling sering sekali per 15 detik untuk setiap Top up, lalu meneruskan status `paid` ke
- * prosesKabarPembayaranTopUp. Dipicu saat Halaman bayar Top up dimuat dan saat halaman itu menanyakan statusnya.
- *
- * Kegagalan menanyakan status hanya dicatat di log; Top up tidak berubah, dan cek berikutnya menunggu giliran 15
- * detik berikutnya. Adaptor Qrispy dan waktu "sekarang" bisa diganti untuk test.
+ * Halaman bayar memeriksa status di Saya Bayar paling sering sekali per 15 detik per Top up milik Member.
+ * Pembayaran, pembatalan, dan kedaluwarsa memakai transisi yang sama dengan webhook.
  */
 export async function cekStatusPembayaranTopUp(
   nomorTopUp: string,
   idMember: string,
-  { qrispy, sekarang = new Date() }: { qrispy?: Qrispy; sekarang?: Date } = {},
+  {
+    pembayaranQris,
+    sekarang = new Date(),
+  }: { pembayaranQris?: PembayaranQris; sekarang?: Date } = {},
 ) {
   const [menunggu] = await db
     .select({ id: topUp.id, qrisId: topUp.qrisId })
@@ -166,11 +169,25 @@ export async function cekStatusPembayaranTopUp(
 
   let status: StatusQris;
   try {
-    status = await (qrispy ?? qrispyAktif()).cekStatusQris(menunggu.qrisId);
+    status = await (pembayaranQris ?? pembayaranQrisAktif()).cekStatusQris(
+      menunggu.qrisId,
+    );
   } catch (galat) {
     console.error(
-      `Status QRIS ${menunggu.qrisId} gagal ditanyakan ke Qrispy. Status ditanyakan lagi paling cepat 15 detik kemudian.`,
+      `Status QRIS ${menunggu.qrisId} belum bisa dibaca. Status ditanyakan lagi paling cepat 15 detik kemudian.`,
       galat,
+    );
+    return;
+  }
+  if (
+    status.paymentStatus === "expired" ||
+    status.paymentStatus === "cancelled"
+  ) {
+    await jadikanTopUpQrisBerakhir(
+      menunggu.id,
+      status.paymentStatus === "expired" ? "Kedaluwarsa" : "Dibatalkan",
+      sekarang,
+      PELAKU_KABAR_PEMBAYARAN,
     );
     return;
   }

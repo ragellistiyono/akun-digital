@@ -1,4 +1,4 @@
-// Qrispy tiruan untuk pengembangan, test, dan e2e (ADR-0004): menerbitkan QRIS dengan Kode unik acak
+// Saya Bayar tiruan untuk pengembangan, test, dan e2e (ADR-0004): menerbitkan QRIS dengan Kode unik acak
 // Rp 1–499, waktu kedaluwarsa 15 menit dari sekarang, dan gambar QR contoh yang tidak bisa dibayar dengan
 // e-wallet. Pembayarannya dipicu lewat bayarQrisTiruan, lalu cek status QRIS itu menjawab `paid`, termasuk cek
 // status yang dipicu webhook (ADR-0004 ▶ Keputusan 2026-11-22). QRIS yang belum dibayar bisa dibatalkan, lalu cek
@@ -6,7 +6,8 @@
 import { randomInt, randomUUID } from "node:crypto";
 import { crc32, deflateSync } from "node:zlib";
 
-import type { Qrispy } from "./qrispy";
+import type { PembayaranQris } from "./pembayaran-qris";
+import { rujukanQrisSayaBayar } from "./rujukan-sayabayar";
 
 const MASA_BERLAKU_MS = 15 * 60 * 1000;
 
@@ -91,11 +92,11 @@ type PembayaranTiruan = { amount: number; paidAt: Date };
 // satu proses server (misalnya untuk route handler dan untuk halaman), padahal pemicu dan cek status harus
 // melihat data yang sama. Data ini hilang saat server dimulai ulang.
 const wadah = globalThis as typeof globalThis & {
-  __pembayaranQrispyTiruan?: Map<string, PembayaranTiruan>;
+  __pembayaranQrisTiruan?: Map<string, PembayaranTiruan>;
   __qrisDibatalkanTiruan?: Set<string>;
   __pembatalanDitolakTiruan?: Set<string>;
 };
-const pembayaranTiruan = (wadah.__pembayaranQrispyTiruan ??= new Map());
+const pembayaranTiruan = (wadah.__pembayaranQrisTiruan ??= new Map());
 const qrisDibatalkan = (wadah.__qrisDibatalkanTiruan ??= new Set());
 const pembatalanDitolak = (wadah.__pembatalanDitolakTiruan ??= new Set());
 
@@ -112,19 +113,19 @@ export function bayarQrisTiruan(
 }
 
 /**
- * Mengatur Qrispy tiruan supaya menolak setiap permintaan pembatalan QRIS itu, misalnya untuk menguji
+ * Mengatur Saya Bayar tiruan supaya menolak setiap permintaan pembatalan QRIS itu, misalnya untuk menguji
  * pembatalan yang gagal (PRD §5.8, ADR-0004). Status QRIS-nya tidak berubah karena penolakan itu.
  */
 export function tolakPembatalanTiruan(qrisId: string) {
   pembatalanDitolak.add(qrisId);
 }
 
-export const qrispyTiruan: Qrispy = {
+export const sayaBayarTiruan: PembayaranQris = {
   async buatQris({ amount }) {
     const uniqueId = randomInt(1, 500);
     gambarQrContoh ??= buatGambarQrContoh();
     return {
-      qrisId: randomUUID(),
+      qrisId: rujukanQrisSayaBayar(randomUUID()),
       amount: amount + uniqueId,
       requestedAmount: amount,
       uniqueId,
@@ -135,12 +136,12 @@ export const qrispyTiruan: Qrispy = {
   async batalkanQris(qrisId) {
     if (pembatalanDitolak.has(qrisId)) {
       throw new Error(
-        `Qrispy tiruan diatur menolak pembatalan QRIS ${qrisId}, jadi QRIS itu tidak dibatalkan.`,
+        `Saya Bayar tiruan diatur menolak pembatalan QRIS ${qrisId}, jadi QRIS itu tidak dibatalkan.`,
       );
     }
     if (pembayaranTiruan.has(qrisId)) {
       throw new Error(
-        `Qrispy tiruan menolak pembatalan QRIS ${qrisId}, karena QRIS itu sudah dibayar.`,
+        `Saya Bayar tiruan menolak pembatalan QRIS ${qrisId}, karena QRIS itu sudah dibayar.`,
       );
     }
     qrisDibatalkan.add(qrisId);

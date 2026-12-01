@@ -78,7 +78,7 @@ test("jumlah dari Halaman Produk bisa disesuaikan di Checkout, lalu seluruh Item
     hargaJual: 100_000,
     potonganVoucher: 10_000,
   });
-  const pembayaran = await request.post("/api/qrispy-tiruan/bayar", {
+  const pembayaran = await request.post("/api/sayabayar-tiruan/bayar", {
     data: { qrisId: dipesan.qrisId, amount: dipesan.totalBayar },
   });
   expect(pembayaran.ok()).toBe(true);

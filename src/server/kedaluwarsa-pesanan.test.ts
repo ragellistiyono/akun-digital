@@ -13,12 +13,12 @@ import { prosesKabarPembayaran } from "./kabar-pembayaran";
 import { prosesKedaluwarsaPesanan } from "./kedaluwarsa-pesanan";
 import { batalkanPesanan } from "./pembatalan-pesanan";
 import { buatPesanan } from "./pesanan";
-import type { Qrispy } from "./qrispy";
-import { bayarQrisTiruan, qrispyTiruan } from "./qrispy-tiruan";
+import type { PembayaranQris } from "./pembayaran-qris";
+import { bayarQrisTiruan, sayaBayarTiruan } from "./sayabayar-tiruan";
 import { sisipkanProduk } from "./uji-katalog";
 import { kolomQris, sisipkanPesanan } from "./uji-pesanan";
 
-// Test integrasi dengan database app_test dan Qrispy tiruan dari .env.ci, yang dipakai bersama test lain.
+// Test integrasi dengan database app_test dan Saya Bayar tiruan dari .env.ci, yang dipakai bersama test lain.
 // Setiap test membuat Produk dan Pesanannya sendiri lewat checkout. Waktu kedaluwarsa dan jamnya diambil
 // dari contoh PRD §5.8; data Produknya bertanda [CONTOH].
 afterAll(async () => {
@@ -46,19 +46,21 @@ const STATUS_TIDAK_BISA_KEDALUWARSA = golden.kasus
   .map(({ input }) => status(input.dari));
 
 /**
- * Qrispy tiruan yang menerbitkan QRIS dengan waktu kedaluwarsa 10.15.00. Pembayaran dan pembatalannya
- * memakai Qrispy tiruan, jadi bayarQrisTiruan membuat cek statusnya menjawab `paid`. Setiap cek status
+ * Saya Bayar tiruan yang menerbitkan QRIS dengan waktu kedaluwarsa 10.15.00. Pembayaran dan pembatalannya
+ * memakai Saya Bayar tiruan, jadi bayarQrisTiruan membuat cek statusnya menjawab `paid`. Setiap cek status
  * tercatat.
  */
-function qrispyKedaluwarsa1015() {
+function qrisKedaluwarsa1015() {
   return {
-    buatQris: async (masukan: Parameters<Qrispy["buatQris"]>[0]) => ({
-      ...(await qrispyTiruan.buatQris(masukan)),
+    buatQris: async (masukan: Parameters<PembayaranQris["buatQris"]>[0]) => ({
+      ...(await sayaBayarTiruan.buatQris(masukan)),
       expiredAt: KEDALUWARSA_PADA,
     }),
-    batalkanQris: qrispyTiruan.batalkanQris,
-    cekStatusQris: vi.fn<Qrispy["cekStatusQris"]>(qrispyTiruan.cekStatusQris),
-  } satisfies Qrispy;
+    batalkanQris: sayaBayarTiruan.batalkanQris,
+    cekStatusQris: vi.fn<PembayaranQris["cekStatusQris"]>(
+      sayaBayarTiruan.cekStatusQris,
+    ),
+  } satisfies PembayaranQris;
 }
 
 /** Varian Netflix Premium 1 Bulan Rp 50.000 [CONTOH] dengan 10 Item stok Tersedia. */
@@ -75,10 +77,10 @@ async function netflixSatuBulan() {
 }
 
 /** Checkout Varian itu sampai Pesanan Menunggu Pembayaran dibuat. */
-async function checkout(varianId: string, qrispy: Qrispy) {
+async function checkout(varianId: string, pembayaranQris: PembayaranQris) {
   const hasil = await buatPesanan(
     { varianId, email: `budi-${randomUUID()}@example.test` },
-    { qrispy },
+    { pembayaranQris },
   );
   if (hasil.hasil !== "dibuat") {
     throw new Error(`Checkout gagal: ${hasil.hasil}`);
@@ -131,12 +133,12 @@ async function riwayatSesudahCheckout(id: string) {
 
 describe("prosesKedaluwarsaPesanan (PRD §5.3, §5.7, §5.8, ADR-0004)", () => {
   it("Pesanan dengan waktu kedaluwarsa 10.15.00 masih Menunggu Pembayaran pukul 10.14.59, dan sudah Kedaluwarsa pukul 10.15.00", async () => {
-    const qrispy = qrispyKedaluwarsa1015();
-    const dipesan = await checkout(await netflixSatuBulan(), qrispy);
+    const pembayaranQris = qrisKedaluwarsa1015();
+    const dipesan = await checkout(await netflixSatuBulan(), pembayaranQris);
 
     expect(
       await prosesKedaluwarsaPesanan(dipesan.id, {
-        qrispy,
+        pembayaranQris,
         sekarang: pukul("10:14:59"),
       }),
     ).toEqual({
@@ -147,10 +149,10 @@ describe("prosesKedaluwarsaPesanan (PRD §5.3, §5.7, §5.8, ADR-0004)", () => {
     expect(await itemStokPesanan(dipesan.id)).toMatchObject([
       { status: "Ditahan" },
     ]);
-    expect(qrispy.cekStatusQris).not.toHaveBeenCalled();
+    expect(pembayaranQris.cekStatusQris).not.toHaveBeenCalled();
 
     await prosesKedaluwarsaPesanan(dipesan.id, {
-      qrispy,
+      pembayaranQris,
       sekarang: pukul("10:15:00"),
     });
     expect(await statusPesanan(dipesan.id)).toBe("Kedaluwarsa");
@@ -159,17 +161,34 @@ describe("prosesKedaluwarsaPesanan (PRD §5.3, §5.7, §5.8, ADR-0004)", () => {
     ]);
   });
 
+  it("mencatat Dibatalkan dan melepas Penahanan bila Saya Bayar telah membatalkan tagihan", async () => {
+    const pembayaranQris = qrisKedaluwarsa1015();
+    pembayaranQris.cekStatusQris.mockResolvedValueOnce({
+      paymentStatus: "cancelled",
+    });
+    const dipesan = await checkout(await netflixSatuBulan(), pembayaranQris);
+
+    expect(
+      await prosesKedaluwarsaPesanan(dipesan.id, {
+        pembayaranQris,
+        sekarang: pukul("10:15:00"),
+      }),
+    ).toEqual({ hasil: "dibatalkan" });
+    expect(await statusPesanan(dipesan.id)).toBe("Dibatalkan");
+    expect(await itemStokPesanan(dipesan.id)).toEqual([]);
+  });
+
   // PRD §5.3: Item stok dilepas lagi bila Pesanannya Kedaluwarsa.
   it("setelah Kedaluwarsa, Stok Varian kembali seperti sebelum checkout, dan Item stok yang ditahan kembali Tersedia tanpa Pesanan", async () => {
-    const qrispy = qrispyKedaluwarsa1015();
+    const pembayaranQris = qrisKedaluwarsa1015();
     const varianId = await netflixSatuBulan();
     const sebelumCheckout = await bacaStokVarian(varianId);
-    const dipesan = await checkout(varianId, qrispy);
+    const dipesan = await checkout(varianId, pembayaranQris);
     const [ditahan] = await itemStokPesanan(dipesan.id);
     expect((await bacaStokVarian(varianId)).stokVarian).toBe(9);
 
     await prosesKedaluwarsaPesanan(dipesan.id, {
-      qrispy,
+      pembayaranQris,
       sekarang: pukul("10:15:00"),
     });
 
@@ -184,11 +203,11 @@ describe("prosesKedaluwarsaPesanan (PRD §5.3, §5.7, §5.8, ADR-0004)", () => {
     ).toEqual([{ status: "Tersedia", pesananId: null }]);
   });
 
-  // ADR-0004: server toko menanyakan status QRIS ke Qrispy sekali lagi tepat sebelum Pesanan dijadikan
+  // ADR-0004: server toko menanyakan status QRIS ke Saya Bayar sekali lagi tepat sebelum Pesanan dijadikan
   // Kedaluwarsa, lalu meneruskan status `paid` ke pemroses kabar pembayaran.
   it("bila cek status saat kedaluwarsa menjawab paid, Pesanan diproses sebagai sudah dibayar, bukan menjadi Kedaluwarsa", async () => {
-    const qrispy = qrispyKedaluwarsa1015();
-    const dipesan = await checkout(await netflixSatuBulan(), qrispy);
+    const pembayaranQris = qrisKedaluwarsa1015();
+    const dipesan = await checkout(await netflixSatuBulan(), pembayaranQris);
     const [ditahan] = await itemStokPesanan(dipesan.id);
     bayarQrisTiruan(
       { qrisId: dipesan.qrisId, amount: dipesan.totalBayar },
@@ -196,11 +215,11 @@ describe("prosesKedaluwarsaPesanan (PRD §5.3, §5.7, §5.8, ADR-0004)", () => {
     );
 
     await prosesKedaluwarsaPesanan(dipesan.id, {
-      qrispy,
+      pembayaranQris,
       sekarang: pukul("10:15:00"),
     });
 
-    expect(qrispy.cekStatusQris).toHaveBeenCalledExactlyOnceWith(
+    expect(pembayaranQris.cekStatusQris).toHaveBeenCalledExactlyOnceWith(
       dipesan.qrisId,
     );
     expect(await statusPesanan(dipesan.id)).toBe("Selesai");
@@ -208,24 +227,24 @@ describe("prosesKedaluwarsaPesanan (PRD §5.3, §5.7, §5.8, ADR-0004)", () => {
       { id: ditahan.id, status: "Terkirim" },
     ]);
     expect(await riwayatSesudahCheckout(dipesan.id)).toEqual([
-      { waktu: pukul("10:15:00"), status: "Selesai", pelaku: "Qrispy" },
+      { waktu: pukul("10:15:00"), status: "Selesai", pelaku: "Saya Bayar" },
     ]);
   });
 
-  // Issue T21: status QRIS ditanyakan sekali. Bila Qrispy tidak menjawab, pembayarannya tidak terbukti,
+  // Issue T21: status QRIS ditanyakan sekali. Bila Saya Bayar tidak menjawab, pembayarannya tidak terbukti,
   // jadi Pesanan tetap menjadi Kedaluwarsa tepat waktu. Kabar pembayaran yang datang sesudahnya diproses
   // sebagai kabar terlambat (PRD §5.9).
   it("bila status QRIS gagal ditanyakan saat kedaluwarsa, Pesanan tetap menjadi Kedaluwarsa", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
-    const qrispy = qrispyKedaluwarsa1015();
+    const pembayaranQris = qrisKedaluwarsa1015();
     const varianId = await netflixSatuBulan();
-    const dipesan = await checkout(varianId, qrispy);
-    qrispy.cekStatusQris.mockRejectedValueOnce(
-      new Error("Qrispy menjawab 429"),
+    const dipesan = await checkout(varianId, pembayaranQris);
+    pembayaranQris.cekStatusQris.mockRejectedValueOnce(
+      new Error("Saya Bayar menjawab 429"),
     );
 
     await prosesKedaluwarsaPesanan(dipesan.id, {
-      qrispy,
+      pembayaranQris,
       sekarang: pukul("10:15:00"),
     });
 
@@ -233,11 +252,11 @@ describe("prosesKedaluwarsaPesanan (PRD §5.3, §5.7, §5.8, ADR-0004)", () => {
     expect((await bacaStokVarian(varianId)).stokVarian).toBe(10);
   });
 
-  // Webhook dan pembatalan bisa datang kapan saja, termasuk selagi Qrispy sedang ditanya.
+  // Webhook dan pembatalan bisa datang kapan saja, termasuk selagi Saya Bayar sedang ditanya.
   it("kabar pembayaran yang diproses selagi status QRIS ditanyakan tidak ditimpa Kedaluwarsa", async () => {
-    const qrispy = qrispyKedaluwarsa1015();
-    const dipesan = await checkout(await netflixSatuBulan(), qrispy);
-    qrispy.cekStatusQris.mockImplementationOnce(async () => {
+    const pembayaranQris = qrisKedaluwarsa1015();
+    const dipesan = await checkout(await netflixSatuBulan(), pembayaranQris);
+    pembayaranQris.cekStatusQris.mockImplementationOnce(async () => {
       await prosesKabarPembayaran(
         {
           qrisId: dipesan.qrisId,
@@ -250,7 +269,7 @@ describe("prosesKedaluwarsaPesanan (PRD §5.3, §5.7, §5.8, ADR-0004)", () => {
     });
 
     await prosesKedaluwarsaPesanan(dipesan.id, {
-      qrispy,
+      pembayaranQris,
       sekarang: pukul("10:15:00"),
     });
 
@@ -259,18 +278,17 @@ describe("prosesKedaluwarsaPesanan (PRD §5.3, §5.7, §5.8, ADR-0004)", () => {
       { status: "Terkirim" },
     ]);
     expect(await riwayatSesudahCheckout(dipesan.id)).toEqual([
-      { waktu: pukul("10:14:59"), status: "Selesai", pelaku: "Qrispy" },
+      { waktu: pukul("10:14:59"), status: "Selesai", pelaku: "Saya Bayar" },
     ]);
   });
 
   it("pekerjaan untuk Pesanan yang sudah Dibatalkan tidak mengubah status atau Item stoknya", async () => {
-    const qrispy = qrispyKedaluwarsa1015();
+    const pembayaranQris = qrisKedaluwarsa1015();
     const varianId = await netflixSatuBulan();
-    const dipesan = await checkout(varianId, qrispy);
+    const dipesan = await checkout(varianId, pembayaranQris);
     const [ditahan] = await itemStokPesanan(dipesan.id);
     expect(
       await batalkanPesanan(dipesan.tautan, {
-        qrispy,
         sekarang: pukul("10:05:00"),
       }),
     ).toEqual({ hasil: "dibatalkan" });
@@ -281,7 +299,7 @@ describe("prosesKedaluwarsaPesanan (PRD §5.3, §5.7, §5.8, ADR-0004)", () => {
     const riwayatSesudahBatal = await riwayatSesudahCheckout(dipesan.id);
 
     await prosesKedaluwarsaPesanan(dipesan.id, {
-      qrispy,
+      pembayaranQris,
       sekarang: pukul("10:15:00"),
     });
 
@@ -296,27 +314,27 @@ describe("prosesKedaluwarsaPesanan (PRD §5.3, §5.7, §5.8, ADR-0004)", () => {
     expect(await riwayatSesudahCheckout(dipesan.id)).toEqual(
       riwayatSesudahBatal,
     );
-    expect(qrispy.cekStatusQris).not.toHaveBeenCalled();
+    expect(pembayaranQris.cekStatusQris).not.toHaveBeenCalled();
   });
 
   // Issue T21: pekerjaan untuk Pesanan yang sudah tidak Menunggu Pembayaran tidak mengubah apa pun. Status
   // yang tidak boleh berpindah ke Kedaluwarsa diambil dari tests/golden/transisi-status-pesanan.json.
   for (const status of STATUS_TIDAK_BISA_KEDALUWARSA) {
     it(`pekerjaan untuk Pesanan ${status} tidak mengubah apa pun`, async () => {
-      const qrispy = qrispyKedaluwarsa1015();
+      const pembayaranQris = qrisKedaluwarsa1015();
       const { id } = await sisipkanPesanan({
         varianId: await netflixSatuBulan(),
         status,
       });
 
       await prosesKedaluwarsaPesanan(id, {
-        qrispy,
+        pembayaranQris,
         sekarang: new Date(Date.now() + 20 * 60 * 1000),
       });
 
       expect(await statusPesanan(id)).toBe(status);
       expect(await riwayatSesudahCheckout(id)).toEqual([]);
-      expect(qrispy.cekStatusQris).not.toHaveBeenCalled();
+      expect(pembayaranQris.cekStatusQris).not.toHaveBeenCalled();
     });
   }
 });

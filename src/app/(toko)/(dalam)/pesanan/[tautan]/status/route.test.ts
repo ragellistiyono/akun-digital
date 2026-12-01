@@ -6,20 +6,20 @@ import { afterAll, describe, expect, it } from "vitest";
 import { db, koneksi } from "@/server/db";
 import { pesanan, varian } from "@/server/db/schema";
 import { buatPesanan } from "@/server/pesanan";
-import { bayarQrisTiruan, qrispyTiruan } from "@/server/qrispy-tiruan";
+import { bayarQrisTiruan, sayaBayarTiruan } from "@/server/sayabayar-tiruan";
 import { sisipkanProduk } from "@/server/uji-katalog";
 
 import { GET } from "./route";
 import { kolomQris } from "@/server/uji-pesanan";
 
-// Test integrasi dengan database app_test dari .env.ci (QRISPY_MODE=tiruan), yang dipakai bersama test
-// lain. Setiap test membuat Pesanannya sendiri lewat checkout dengan Qrispy tiruan; data Produknya
+// Test integrasi dengan database app_test dari .env.ci (SAYABAYAR_MODE=tiruan), yang dipakai bersama test
+// lain. Setiap test membuat Pesanannya sendiri lewat checkout dengan Saya Bayar tiruan; data Produknya
 // bertanda [CONTOH].
 afterAll(async () => {
   await koneksi.end();
 });
 
-/** Checkout Canva Pro 1 Bulan Rp 50.000 [CONTOH] lewat Qrispy tiruan, sampai Pesanan Menunggu Pembayaran. */
+/** Checkout Canva Pro 1 Bulan Rp 50.000 [CONTOH] lewat Saya Bayar tiruan, sampai Pesanan Menunggu Pembayaran. */
 async function checkout() {
   const produkId = await sisipkanProduk({
     nama: `Canva Pro ${randomUUID().slice(0, 8)}`,
@@ -31,7 +31,7 @@ async function checkout() {
     .where(eq(varian.produkId, produkId));
   const hasil = await buatPesanan(
     { varianId, email: `budi-${randomUUID()}@example.test` },
-    { qrispy: qrispyTiruan },
+    { pembayaranQris: sayaBayarTiruan },
   );
   if (hasil.hasil !== "dibuat") throw new Error(hasil.hasil);
   const [dibuat] = await db
@@ -52,7 +52,7 @@ function tanyaStatus(tautan: string) {
 }
 
 // Issue T18 dan ADR-0004: Halaman bayar menanyakan status Pesanan ke server toko secara berkala, bukan ke
-// Qrispy.
+// Saya Bayar.
 describe("status Pesanan GET /pesanan/[tautan]/status", () => {
   it("menjawab status terkini Pesanan di Tautan Pesanan itu, tanpa disimpan di cache", async () => {
     const { tautan } = await checkout();
@@ -64,9 +64,9 @@ describe("status Pesanan GET /pesanan/[tautan]/status", () => {
     expect(await respons.json()).toEqual({ status: "Menunggu Pembayaran" });
   });
 
-  // Jalur cek status (ADR-0004): pembayaran yang dipicu lewat Qrispy tiruan terbaca tanpa memuat ulang
+  // Jalur cek status (ADR-0004): pembayaran yang dipicu lewat Saya Bayar tiruan terbaca tanpa memuat ulang
   // Halaman bayar.
-  it("memproses pembayaran yang sudah masuk di Qrispy, lalu menjawab status barunya", async () => {
+  it("memproses pembayaran yang sudah masuk di Saya Bayar, lalu menjawab status barunya", async () => {
     const { tautan, qrisId, totalBayar } = await checkout();
     bayarQrisTiruan({ qrisId, amount: totalBayar });
 

@@ -347,9 +347,9 @@ export const metode = pgEnum("metode", METODE);
 
 // Pesanan (PRD §5.1): satu pembelian satu Varian. Harga jual dan potongan voucher dicatat saat checkout,
 // jadi perubahan harga sesudahnya tidak mengubah Pesanan ini. Kode unik, Total bayar, waktu kedaluwarsa,
-// dan gambar QR diambil dari QRIS yang diterbitkan Qrispy (ADR-0004); qris_id menautkan Pesanan ke QRIS
+// dan gambar QR diambil dari QRIS yang diterbitkan Saya Bayar (ADR-0004); qris_id menautkan Pesanan ke QRIS
 // itu. Nomor Pesanan (PRD §9.6) dan Tautan Pesanan (PRD §6.2) unik. Varian yang sudah pernah dipesan
-// tidak bisa dihapus (PRD §3.7), jadi rujukannya restrict. Waktu bayar dari kabar pembayaran Qrispy
+// tidak bisa dihapus (PRD §3.7), jadi rujukannya restrict. Waktu bayar dari kabar pembayaran Saya Bayar
 // dicatat begitu kabar itu diproses, dan null selama belum dibayar. Tanda "Email gagal" (PRD §6.4) dipasang
 // bila semua percobaan kirim email "Pesanan selesai" gagal, dan dihapus begitu email itu berhasil dikirim.
 // Pesanan yang memakai Voucher mencatat rujukan ke Voucher itu beserta kodenya (PRD §8.8 ▶ Keputusan
@@ -383,7 +383,7 @@ export const pesanan = pgTable(
     metode: metode("metode").default("QRIS").notNull(),
     qrisId: text("qris_id"),
     kedaluwarsaPada: instan("kedaluwarsa_pada"),
-    /** Gambar QR dari Qrispy sebagai data URL PNG (qris_image_base64). */
+    /** Gambar QR yang disimpan sebagai data URL PNG (termasuk gambar Pesanan lama). */
     gambarQr: text("gambar_qr"),
     status: statusPesanan("status").notNull(),
     waktuBayar: instan("waktu_bayar"),
@@ -562,8 +562,8 @@ export const riwayatSaldo = pgTable(
 // Status Top up (PRD §15.4).
 export const statusTopUp = pgEnum("status_top_up", STATUS_TOP_UP);
 
-// Top up (PRD §15.3, §15.4): penambahan saldo oleh Member sendiri, dibayar dengan QRIS Qrispy. Total bayar = Nominal
-// top up + Kode unik dari Qrispy. Setiap Member hanya boleh punya satu Top up Menunggu Pembayaran; indeks unik
+// Top up (PRD §15.3, §15.4): penambahan saldo oleh Member sendiri, dibayar dengan QRIS Saya Bayar. Total bayar = Nominal
+// top up + Kode unik dari Saya Bayar. Setiap Member hanya boleh punya satu Top up Menunggu Pembayaran; indeks unik
 // sebagian menjaganya di database. Waktu bayar, nominal diterima, dan Biaya transaksi diisi saat kabar pembayarannya
 // diproses (PRD §15.5).
 export const topUp = pgTable(
@@ -579,7 +579,7 @@ export const topUp = pgTable(
     totalBayar: integer("total_bayar").notNull(),
     qrisId: text("qris_id").notNull(),
     kedaluwarsaPada: instan("kedaluwarsa_pada").notNull(),
-    /** Gambar QR dari Qrispy sebagai data URL PNG (qris_image_base64). */
+    /** Gambar QR yang disimpan sebagai data URL PNG (termasuk gambar Top up lama). */
     gambarQr: text("gambar_qr").notNull(),
     status: statusTopUp("status").notNull(),
     waktuBayar: instan("waktu_bayar"),
@@ -597,7 +597,7 @@ export const topUp = pgTable(
 );
 
 // Riwayat status Top up (PRD §15.4): satu baris untuk setiap perubahan status beserta pelakunya, yaitu "Member",
-// "Qrispy", "Sistem", atau "Admin".
+// "Saya Bayar", "Sistem", atau "Admin". Riwayat lama tetap mencatat "Qrispy".
 export const riwayatStatusTopUp = pgTable(
   "riwayat_status_top_up",
   {

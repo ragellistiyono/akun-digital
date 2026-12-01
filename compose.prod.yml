@@ -22,6 +22,11 @@ services:
     environment:
       DATABASE_URL: postgres://app:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD belum diisi di berkas env produksi (docs/DEPLOY.md)}@postgres:5432/app
       UPLOAD_DIR: /data/unggahan
+      SAYABAYAR_MODE: ${SAYABAYAR_MODE:-sungguhan}
+      SAYABAYAR_BASE_URL: ${SAYABAYAR_BASE_URL:-https://api.sayabayar.com/v1}
+      SAYABAYAR_API_KEY: ${SAYABAYAR_API_KEY:-}
+      SAYABAYAR_WEBHOOK_SECRET: ${SAYABAYAR_WEBHOOK_SECRET:-}
+      SAYABAYAR_CHANNEL_PREFERENCE: ${SAYABAYAR_CHANNEL_PREFERENCE:-client}
     volumes:
       - unggahan:/data/unggahan
     # Jaringan default untuk ke postgres, dan jaringan proxy supaya Caddy bersama bisa menjangkau app.

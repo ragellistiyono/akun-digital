@@ -1,4 +1,4 @@
-// Hasil kabar pembayaran dari Qrispy untuk Top up (PRD §15.4, §15.5).
+// Hasil kabar pembayaran dari Saya Bayar untuk Top up (PRD §15.4, §15.5).
 import { biayaTransaksi } from "./biaya-transaksi";
 import type { StatusTopUp } from "./status-top-up";
 

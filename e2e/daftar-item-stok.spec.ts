@@ -11,8 +11,8 @@ import {
 import { eq } from "drizzle-orm";
 
 // DATABASE_URL dan ITEM_STOK_KEY berasal dari .env.ci yang dimuat playwright.config.ts, jadi data ini masuk
-// ke database app_test dan Item stok-nya dienkripsi dengan kunci uji. Server e2e memakai Qrispy tiruan dari
-// .env.ci (QRISPY_MODE=tiruan), yang menerbitkan dan membatalkan QRIS tanpa uang sungguhan.
+// ke database app_test dan Item stok-nya dienkripsi dengan kunci uji. Server e2e memakai Saya Bayar tiruan dari
+// .env.ci (SAYABAYAR_MODE=tiruan), yang menerbitkan dan membatalkan QRIS tanpa uang sungguhan.
 import { db } from "../src/server/db";
 import { itemStok, pesanan, varian } from "../src/server/db/schema";
 import { isiItemStokUji, sisipkanProduk } from "../src/server/uji-katalog";

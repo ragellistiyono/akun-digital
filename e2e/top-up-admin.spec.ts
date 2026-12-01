@@ -6,12 +6,12 @@ import { eq } from "drizzle-orm";
 
 // DATABASE_URL dari .env.ci yang dimuat playwright.config.ts, jadi data ini masuk ke database app_test. Database itu
 // dipakai bersama test lain yang berjalan bersamaan, jadi setiap test memakai Member dengan email unik. Top up dibuat
-// dan dibayar langsung lewat fungsi server dengan Qrispy tiruan di proses test ini.
+// dan dibayar langsung lewat fungsi server dengan Saya Bayar tiruan di proses test ini.
 import { db } from "../src/server/db";
 import { topUp, user } from "../src/server/db/schema";
 import { prosesKabarPembayaranTopUp } from "../src/server/kabar-pembayaran-top-up";
-import type { Qrispy } from "../src/server/qrispy";
-import { qrispyTiruan } from "../src/server/qrispy-tiruan";
+import type { PembayaranQris } from "../src/server/pembayaran-qris";
+import { sayaBayarTiruan } from "../src/server/sayabayar-tiruan";
 import { batalkanTopUp, buatTopUp } from "../src/server/top-up";
 import { sisipkanMember } from "../src/server/uji-member";
 
@@ -66,16 +66,16 @@ async function memberBaru() {
   return { email, id };
 }
 
-/** Qrispy tiruan yang menerbitkan QRIS dengan Kode unik itu. */
-function qrispyKodeUnik(kodeUnik: number) {
+/** Saya Bayar tiruan yang menerbitkan QRIS dengan Kode unik itu. */
+function qrisKodeUnik(kodeUnik: number) {
   return {
-    ...qrispyTiruan,
+    ...sayaBayarTiruan,
     buatQris: async (masukan) => ({
-      ...(await qrispyTiruan.buatQris(masukan)),
+      ...(await sayaBayarTiruan.buatQris(masukan)),
       amount: masukan.amount + kodeUnik,
       uniqueId: kodeUnik,
     }),
-  } satisfies Qrispy;
+  } satisfies PembayaranQris;
 }
 
 /** Top up Menunggu Pembayaran baru milik Member itu, dengan Kode unik itu. */
@@ -84,20 +84,20 @@ async function topUpMenunggu(
   nominalTopUp: number,
   kodeUnik: number,
 ) {
-  const qrispy = qrispyKodeUnik(kodeUnik);
+  const pembayaranQris = qrisKodeUnik(kodeUnik);
   const hasil = await buatTopUp(
     { idMember, nominal: String(nominalTopUp) },
-    { qrispy },
+    { pembayaranQris },
   );
   if (hasil.hasil !== "dibuat") throw new Error(`Top up gagal: ${hasil.hasil}`);
   const [{ qrisId }] = await db
     .select({ qrisId: topUp.qrisId })
     .from(topUp)
     .where(eq(topUp.nomorTopUp, hasil.nomorTopUp));
-  return { nomorTopUp: hasil.nomorTopUp, qrisId, qrispy };
+  return { nomorTopUp: hasil.nomorTopUp, qrisId, pembayaranQris };
 }
 
-/** Top up yang dibayar dengan nominal itu lewat kabar pembayaran Qrispy. */
+/** Top up yang dibayar dengan nominal itu lewat kabar pembayaran Saya Bayar. */
 async function topUpDibayar(
   idMember: string,
   {
@@ -175,10 +175,7 @@ test("daftar memuat Top up semua status, yang terbaru di atas, lalu saringan Ber
     nominalDiterima: 10077,
   });
   const dibatalkan = await topUpMenunggu(id, 20000, 88);
-  await batalkanTopUp(
-    { nomorTopUp: dibatalkan.nomorTopUp, idMember: id },
-    { qrispy: dibatalkan.qrispy },
-  );
+  await batalkanTopUp({ nomorTopUp: dibatalkan.nomorTopUp, idMember: id });
   const bermasalah = await topUpBermasalah(id);
 
   await masukSebagaiAdmin(page);
@@ -276,7 +273,7 @@ test("detail Top up yang sudah dibayar menampilkan rincian, nominal diterima, Bi
   ]);
   expect((await teksSel(barisRiwayat.nth(1))).slice(1)).toEqual([
     "Berhasil",
-    "Qrispy",
+    "Saya Bayar",
   ]);
 
   // Top up Berhasil tidak punya aksi penyelesaian.

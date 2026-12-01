@@ -12,8 +12,8 @@ import {
 import { eq } from "drizzle-orm";
 
 // DATABASE_URL dan ITEM_STOK_KEY berasal dari .env.ci yang dimuat playwright.config.ts, jadi data ini masuk
-// ke database app_test dan Item stok-nya dienkripsi dengan kunci uji. Server e2e memakai Qrispy tiruan dari
-// .env.ci (QRISPY_MODE=tiruan), yang pemicu bayarnya ada di POST /api/qrispy-tiruan/bayar.
+// ke database app_test dan Item stok-nya dienkripsi dengan kunci uji. Server e2e memakai Saya Bayar tiruan dari
+// .env.ci (SAYABAYAR_MODE=tiruan), yang pemicu bayarnya ada di POST /api/sayabayar-tiruan/bayar.
 import type { StatusPesanan } from "../src/domain/status-pesanan";
 import { db } from "../src/server/db";
 import { pesanan, varian } from "../src/server/db/schema";
@@ -88,7 +88,7 @@ async function harapkanRincianContoh(page: Page) {
 }
 
 // UAT-F1, PRD §6.1 dan §6.2.
-test("setelah pembayaran lewat Qrispy tiruan, Halaman Pesanan menampilkan Item stok, Salin menyalin nilai kolomnya ke clipboard, dan Tautan Pesanan di browser baru tanpa cookie menampilkan Item stok yang sama", async ({
+test("setelah pembayaran lewat Saya Bayar tiruan, Halaman Pesanan menampilkan Item stok, Salin menyalin nilai kolomnya ke clipboard, dan Tautan Pesanan di browser baru tanpa cookie menampilkan Item stok yang sama", async ({
   page,
   context,
   request,
@@ -125,7 +125,7 @@ test("setelah pembayaran lewat Qrispy tiruan, Halaman Pesanan menampilkan Item s
     .select({ qrisId: pesanan.qrisId, totalBayar: pesanan.totalBayar })
     .from(pesanan)
     .where(eq(pesanan.email, email));
-  const respons = await request.post("/api/qrispy-tiruan/bayar", {
+  const respons = await request.post("/api/sayabayar-tiruan/bayar", {
     data: { qrisId: dipesan.qrisId, amount: dipesan.totalBayar },
   });
   expect(respons.status()).toBe(200);

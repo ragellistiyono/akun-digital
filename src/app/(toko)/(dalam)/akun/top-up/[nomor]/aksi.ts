@@ -15,20 +15,12 @@ import { pasangPesanTopUp } from "../../riwayat-saldo/pesan-top-up";
 const PESAN_TIDAK_DIKENAL =
   "Top up ini tidak ditemukan di akun Anda, jadi tidak ada yang dibatalkan. Buka lagi tab Akun.";
 
-const PESAN_GAGAL =
-  "Top up belum bisa dibatalkan karena Qrispy belum membatalkan QRIS-nya, jadi Top up masih Menunggu Pembayaran. Tekan Batalkan sekali lagi untuk mencoba lagi.";
-
 const NomorTopUp = z.string().refine(nomorTopUpSah);
 
 /**
  * Tombol "Batalkan" di Halaman bayar Top up (PRD §15.3, mengikuti §5.8): langsung membatalkan Top up milik Member
- * yang login, tanpa dialog, lalu Member kembali ke tab Akun. Bila QRIS-nya ternyata sudah dibayar, Top up diproses
- * sebagai sudah dibayar. Bila pesanSudahDibayarTopUpTampil menentukan pesan sudah dibayar tampil, yaitu Top up itu
- * Berhasil, Member dibawa ke Riwayat saldo yang sekali menampilkan "Pembayaran Anda sudah masuk, jadi Top up tidak
- * dibatalkan." sebagai ganti pesan berhasil (PRD §15.3 ▶ Keputusan 2026-11-21, issue 240). Selain itu Member dibawa
- * kembali ke Halaman bayar Top up, yang menampilkan Halaman Top up Bermasalah bila Top up Bermasalah, dan meneruskan
- * Member ke tab Akun untuk status lain. Bila pembatalannya gagal, Member tetap di Halaman bayar Top up
- * dengan pesannya. Permintaan tanpa sesi Member dibawa ke halaman Masuk.
+ * yang login tanpa menghubungi penyedia pembayaran, lalu Member kembali ke tab Akun. Jika kabar pembayaran
+ * telah diproses, halaman menjelaskan bahwa Top up Berhasil tidak dibatalkan.
  */
 export async function aksiBatalkanTopUp(
   _sebelumnya: KeadaanPembatalan,
@@ -46,11 +38,8 @@ export async function aksiBatalkanTopUp(
   switch (pembatalan.hasil) {
     case "tidak-ditemukan":
       return { galat: PESAN_TIDAK_DIKENAL };
-    case "gagal":
-      return { galat: PESAN_GAGAL };
     case "dibatalkan":
       redirect("/akun");
-    case "sudah-dibayar":
     case "tidak-bisa-dibatalkan": {
       const topUp = await bacaTopUpMember({
         nomorTopUp: nomor.data,

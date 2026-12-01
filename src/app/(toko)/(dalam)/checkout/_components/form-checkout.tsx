@@ -469,7 +469,7 @@ export function FormCheckout({
                 : [
                     {
                       label: "Kode unik",
-                      nilai: "Rp 1–499, dari Qrispy",
+                      nilai: "Ditentukan oleh Saya Bayar",
                       redup: true,
                     },
                   ]),

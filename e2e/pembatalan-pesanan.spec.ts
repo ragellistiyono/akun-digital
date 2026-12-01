@@ -1,4 +1,4 @@
-import { createHmac, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 
 import {
   expect,
@@ -10,11 +10,11 @@ import {
 import { asc, eq } from "drizzle-orm";
 
 // DATABASE_URL berasal dari .env.ci yang dimuat playwright.config.ts, jadi data ini masuk ke database
-// app_test. Server e2e memakai Qrispy tiruan dari .env.ci (QRISPY_MODE=tiruan), yang menerima pembatalan
-// QRIS yang belum dibayar.
+// app_test. Server e2e memakai Saya Bayar tiruan dari .env.ci (SAYABAYAR_MODE=tiruan), dan tetap menutup Pesanan secara lokal.
 import { db } from "../src/server/db";
 import { pesanan, riwayatStatusPesanan } from "../src/server/db/schema";
 import { sisipkanProduk } from "../src/server/uji-katalog";
+import { kirimKabarSayaBayar } from "./webhook-sayabayar";
 
 // Varian Netflix Premium dari persiapan bersama docs/UAT.md, bertanda [CONTOH], dengan nama lain dan
 // akhiran unik per run, supaya tidak mengubah hasil pencarian "netflix" di cari-kategori-beranda.spec.ts
@@ -156,69 +156,31 @@ async function bukaHalamanBayar(page: Page, namaProduk: string) {
 
 type PesananDibuka = Awaited<ReturnType<typeof bukaHalamanBayar>>;
 
-/** Membayar QRIS Pesanan itu lewat Qrispy tiruan dengan nominal itu. */
+/** Membayar QRIS Pesanan itu lewat Saya Bayar tiruan dengan nominal itu. */
 async function bayarQris(
   request: APIRequestContext,
   dipesan: PesananDibuka,
   amount: number,
 ) {
-  const respons = await request.post("/api/qrispy-tiruan/bayar", {
+  const respons = await request.post("/api/sayabayar-tiruan/bayar", {
     data: { qrisId: dipesan.qrisId, amount },
   });
   expect(respons.status()).toBe(200);
 }
 
-/**
- * Checkout sampai Halaman bayar, membayar QRIS-nya lewat Qrispy tiruan, lalu menekan "Batalkan". Karena
- * QRIS-nya sudah dibayar, Qrispy tiruan menolak pembatalannya dan status QRIS-nya `paid`. Hasilnya Tautan
- * Pesanan itu.
- */
-async function batalkanSetelahDibayar(
-  page: Page,
-  request: APIRequestContext,
-  namaProduk: string,
-) {
-  const dipesan = await bukaHalamanBayar(page, namaProduk);
-  await bayarQris(request, dipesan, dipesan.totalBayar);
-  await isi(page).getByRole("button", { name: "Batalkan" }).click();
-  return dipesan.tautan;
-}
-
-/**
- * Pembayaran Pesanan itu tercatat sebelum "Batalkan" ditekan: QRIS-nya dibayar lewat Qrispy tiruan dengan nominal
- * itu, lalu Qrispy mengirim webhook payment.received bentuk dashboard bersignature benar, yang memicu cek status
- * dengan nominal itu sebagai amount (ADR-0004 ▶ Keputusan 2026-11-22). received_amount di webhook sengaja selalu
- * Total bayar, supaya hasilnya hanya ditentukan amount cek status.
- */
+/** Membayar lewat Saya Bayar tiruan dan memicu cek status yang berwenang lewat webhook. */
 async function catatPembayaran(
   request: APIRequestContext,
   dipesan: PesananDibuka,
   amount: number,
 ) {
   await bayarQris(request, dipesan, amount);
-  const body = JSON.stringify({
-    event: "payment.received",
-    data: {
-      qris_id: dipesan.qrisId,
-      received_amount: dipesan.totalBayar,
-      paid_at: new Date().toISOString(),
-    },
-  });
-  const secret = process.env.QRISPY_WEBHOOK_SECRET;
-  if (!secret) {
-    throw new Error(
-      "QRISPY_WEBHOOK_SECRET kosong, jadi webhook uji tidak bisa ditandatangani. Isi QRISPY_WEBHOOK_SECRET di .env.ci, lalu jalankan ulang `pnpm test:e2e`.",
-    );
-  }
-  const respons = await request.post("/api/qrispy/webhook", {
-    headers: {
-      "Content-Type": "application/json",
-      "X-Qrispy-Signature": createHmac("sha256", secret)
-        .update(body)
-        .digest("hex"),
-    },
-    data: body,
-  });
+  const respons = await kirimKabarSayaBayar(
+    request,
+    dipesan.qrisId,
+    "paid",
+    dipesan.totalBayar,
+  );
   expect(respons.status()).toBe(200);
 }
 
@@ -247,7 +209,7 @@ async function batalkanSetelahSelesai(
   await catatPembayaran(request, dipesan, dipesan.totalBayar);
   expect(await riwayatStatus(dipesan.id)).toEqual([
     { status: "Menunggu Pembayaran", pelaku: "Pembeli" },
-    { status: "Selesai", pelaku: "Qrispy" },
+    { status: "Selesai", pelaku: "Saya Bayar" },
   ]);
   await expect(
     page.getByRole("heading", { level: 1, name: "Pembayaran" }),
@@ -256,62 +218,24 @@ async function batalkanSetelahSelesai(
   return dipesan;
 }
 
-// Issue T20-b dan PRD §5.8 (▶ Keputusan 2026-11-12): bila Qrispy menolak pembatalan karena tagihannya
-// sudah dibayar, Pembeli melihat Halaman Pesanan Selesai beserta pesan penjelas. Pesan itu hanya tampil
-// tepat setelah pembatalan, jadi tidak tampil lagi setelah halamannya dimuat ulang.
-test("bila Qrispy tiruan menolak pembatalan karena QRIS-nya sudah dibayar, Pembeli melihat Halaman Pesanan Selesai dengan pesan penjelas, yang hilang setelah dimuat ulang", async ({
+test("kabar pembayaran sesudah Batalkan lokal memperbarui Pesanan tanpa menahan stok dua kali", async ({
   page,
   request,
 }) => {
-  await batalkanSetelahDibayar(page, request, "Pembatalan Dibayar");
-
+  const dipesan = await bukaHalamanBayar(page, "Pembayaran Terlambat");
+  await isi(page).getByRole("button", { name: "Batalkan" }).click();
   await expect(
-    page.getByRole("heading", { level: 1, name: "Pesanan" }),
+    isi(page).getByText("Dibatalkan", { exact: true }),
   ).toBeVisible();
-  await expect(isi(page).getByText("Selesai", { exact: true })).toBeVisible();
-  const pesan = isi(page).getByText(PESAN_SUDAH_DIBAYAR, { exact: true });
-  await expect(pesan).toBeVisible();
-  // Tanda di alamat dihapus tanpa membuat ulang halaman, jadi pesannya tetap tampil.
-  await expect(page).toHaveURL(/\/pesanan\/[A-Za-z0-9_-]{43}$/);
-  await expect(pesan).toBeVisible();
 
+  await catatPembayaran(request, dipesan, dipesan.totalBayar);
   await page.reload();
   await expect(isi(page).getByText("Selesai", { exact: true })).toBeVisible();
-  await expect(pesan).toHaveCount(0);
-});
-
-// Issue T20-b: Tautan Pesanan Selesai yang sama, yang disalin dari bilah alamat tepat setelah pembatalan,
-// tidak menampilkan pesan penjelas di konteks browser lain.
-test("Tautan Pesanan Selesai yang sama di konteks browser lain tidak menampilkan pesan penjelas pembatalan", async ({
-  page,
-  request,
-  browser,
-  baseURL,
-}) => {
-  const tautan = await batalkanSetelahDibayar(
-    page,
-    request,
-    "Pembatalan Dibayar Lain",
-  );
-  await expect(
-    isi(page).getByText(PESAN_SUDAH_DIBAYAR, { exact: true }),
-  ).toBeVisible();
-  // Bilah alamat berisi Tautan Pesanan itu saja, sama seperti Tautan Pesanan di email.
-  await expect(page).toHaveURL(`${baseURL}/pesanan/${tautan}`);
-
-  const browserLain = await konteksTanpaPengumuman(browser, { baseURL });
-  try {
-    const halamanLain = await browserLain.newPage();
-    await halamanLain.goto(page.url());
-    await expect(
-      isi(halamanLain).getByText("Selesai", { exact: true }),
-    ).toBeVisible();
-    await expect(
-      isi(halamanLain).getByText(PESAN_SUDAH_DIBAYAR, { exact: true }),
-    ).toHaveCount(0);
-  } finally {
-    await browserLain.close();
-  }
+  expect(await riwayatStatus(dipesan.id)).toEqual([
+    { status: "Menunggu Pembayaran", pelaku: "Pembeli" },
+    { status: "Dibatalkan", pelaku: "Pembeli" },
+    { status: "Selesai", pelaku: "Saya Bayar" },
+  ]);
 });
 
 // Issue T20-c dan PRD §5.8 (▶ Keputusan 2026-11-12 #99): pembayarannya tercatat beberapa detik sebelum
@@ -338,7 +262,7 @@ test("Pesanan yang sudah Selesai sebelum Batalkan diproses: Pembeli yang menekan
   // Pesanan itu tidak dibatalkan.
   expect(await riwayatStatus(dipesan.id)).toEqual([
     { status: "Menunggu Pembayaran", pelaku: "Pembeli" },
-    { status: "Selesai", pelaku: "Qrispy" },
+    { status: "Selesai", pelaku: "Saya Bayar" },
   ]);
 
   await page.reload();
@@ -390,7 +314,7 @@ test("Pesanan yang sudah Bermasalah saat Batalkan diproses menampilkan Halaman P
   await catatPembayaran(request, dipesan, dipesan.totalBayar - 1);
   expect(await riwayatStatus(dipesan.id)).toEqual([
     { status: "Menunggu Pembayaran", pelaku: "Pembeli" },
-    { status: "Bermasalah", pelaku: "Qrispy" },
+    { status: "Bermasalah", pelaku: "Saya Bayar" },
   ]);
   await expect(
     page.getByRole("heading", { level: 1, name: "Pembayaran" }),
