@@ -41,9 +41,16 @@ let koneksi: typeof import("./db").koneksi;
  * variabel lingkungan test ini, yang didahulukan atas .env, jadi database pengembangan tidak tersentuh.
  */
 async function jalankanSeed() {
-  await jalankan("pnpm", ["run", "--silent", "db:seed"], {
-    env: { ...process.env },
-  });
+  const opsi = { env: { ...process.env } };
+  if (process.platform === "win32") {
+    await jalankan(
+      process.env.ComSpec ?? "cmd.exe",
+      ["/d", "/c", "pnpm run --silent db:seed"],
+      opsi,
+    );
+  } else {
+    await jalankan("pnpm", ["run", "--silent", "db:seed"], opsi);
+  }
 }
 
 /** Jumlah baris setiap tabel yang diisi seed, dan jumlah berkas di folder unggahan. */

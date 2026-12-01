@@ -362,7 +362,9 @@ describe('email "Pesanan selesai" (PRD §6.3, §10.1, §10.2)', () => {
     expect(dibuka).toMatchObject({
       nomorPesanan: dibayar.nomorPesanan,
       status: "Selesai",
-      itemStok: FORMAT.map((nama, i) => ({ nama, nilai: ISI_ITEM_STOK[i] })),
+      itemStok: [
+        { kolom: FORMAT.map((nama, i) => ({ nama, nilai: ISI_ITEM_STOK[i] })) },
+      ],
     });
   });
 

@@ -8,6 +8,7 @@ import {
   kirimUlangEmailTersedia,
   koreksiEmailTersedia,
 } from "@/domain/kirim-ulang-email";
+import { hargaPesanan } from "@/domain/jumlah-pesanan";
 import type { StatusPesanan } from "@/domain/status-pesanan";
 
 import { db } from "./db";
@@ -33,6 +34,7 @@ export async function bacaDetailPesanan(nomorPesanan: string) {
       id: pesanan.id,
       nomorPesanan: pesanan.nomorPesanan,
       status: pesanan.status,
+      jumlah: pesanan.jumlah,
       emailGagal: pesanan.emailGagal,
       email: pesanan.email,
       namaProduk: produk.nama,
@@ -84,7 +86,13 @@ export async function bacaDetailPesanan(nomorPesanan: string) {
       totalBayar,
       metode,
     },
-    laba: { ...labaKotor({ hargaJual, hargaModal }), biayaTransaksi },
+    laba: {
+      ...labaKotor({
+        hargaJual,
+        hargaModal: hargaPesanan(hargaModal, baris.jumlah),
+      }),
+      biayaTransaksi,
+    },
     itemStok: await bacaItemStokTerkirim(baris.id),
     riwayat,
   };

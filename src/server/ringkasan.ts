@@ -7,6 +7,7 @@ import {
   jumlahItemStokTerkirim,
   jumlahItemStokTersedia,
 } from "@/domain/jumlah-item-stok";
+import { hargaPesanan } from "@/domain/jumlah-pesanan";
 import { laba } from "@/domain/laba";
 import {
   jumlahMemberAktif,
@@ -51,6 +52,7 @@ export async function angkaRingkasan({
         potonganVoucher: pesanan.potonganVoucher,
         kodeUnik: pesanan.kodeUnik,
         totalBayar: pesanan.totalBayar,
+        jumlah: pesanan.jumlah,
         hargaModal: pesanan.hargaModal,
         biayaTransaksi: pesanan.biayaTransaksi,
       })
@@ -77,12 +79,16 @@ export async function angkaRingkasan({
       .where(isNotNull(topUp.waktuBayar)),
   ]);
 
+  const bahanPesanan = dibayar.map(({ jumlah, ...p }) => ({
+    ...p,
+    hargaModal: hargaPesanan(p.hargaModal, jumlah),
+  }));
   const labaDalam = (rentang: typeof hariIni | null) =>
     laba({
       rentang,
       metode: "Semua",
       saringanProdukAtauKategori: false,
-      pesanan: dibayar,
+      pesanan: bahanPesanan,
       biayaOperasional: semuaBiaya,
       topUp: topUpDibayar,
     });

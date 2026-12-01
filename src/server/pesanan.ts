@@ -9,7 +9,7 @@
 // di src/domain/produk-gratis.ts.
 import { randomBytes } from "node:crypto";
 
-import { and, DrizzleQueryError, eq, sql } from "drizzle-orm";
+import { and, DrizzleQueryError, eq, gte, lt, sql } from "drizzle-orm";
 import postgres from "postgres";
 import { z } from "zod";
 
@@ -20,6 +20,12 @@ import {
   itemStokTampil,
   kolomItemStokTerkirim,
 } from "@/domain/item-stok-terkirim";
+import {
+  batasiJumlahPesanan,
+  batasJumlahPesanan,
+  hargaPesanan,
+  periksaJumlahPesanan,
+} from "@/domain/jumlah-pesanan";
 import type { AlasanVoucherDitolak } from "@/domain/kelayakan-voucher";
 import { emailBaku } from "@/domain/kesamaan-email";
 import { emailMilikMemberNonaktif } from "@/domain/member-nonaktif";
@@ -27,9 +33,14 @@ import { nomorPesanan } from "@/domain/nomor-pesanan";
 import {
   hasilAmbilGratis,
   NOMINAL_PESANAN_GRATIS,
+  periodeJatahHarian,
   sisaJatah,
 } from "@/domain/produk-gratis";
-import { nominalTagihanQris, periksaTagihanQris } from "@/domain/total-bayar";
+import {
+  nominalTagihanQris,
+  periksaTagihanQris,
+  tagihanQrisDalamBatas,
+} from "@/domain/total-bayar";
 
 import { db } from "./db";
 import {
@@ -42,7 +53,11 @@ import {
   varian,
 } from "./db/schema";
 import { bukaItemStok } from "./enkripsi-item-stok";
-import { bacaStokVarian } from "./item-stok";
+import {
+  bacaStokVarian,
+  kunciItemStokTersedia,
+  tetapkanItemStok,
+} from "./item-stok";
 import {
   jadwalkanEmailPesananSelesai,
   jadwalkanKedaluwarsaPesanan,
@@ -108,12 +123,18 @@ async function batalkanQrisTakTerpakai(qrispy: Qrispy, qris: QrisBaru) {
  * Produk-nya ikut dibaca untuk Cakupan voucher (PRD §8.4), begitu juga apakah Produk itu Produk gratis beserta Batas
  * per Member-nya (PRD §16.1).
  */
-async function varianDijual(varianId: string, penghubung: Penghubung = db) {
-  const [baris] = await penghubung
+async function varianDijual(
+  varianId: string,
+  penghubung: Penghubung = db,
+  kunci = false,
+) {
+  const cari = penghubung
     .select({
       namaProduk: produk.nama,
       namaVarian: varian.nama,
       hargaJual: varian.hargaJual,
+      hargaModal: varian.hargaModal,
+      formatItemStok: produk.formatItemStok,
       produkId: produk.id,
       kategoriId: produk.kategoriId,
       gratis: produk.gratis,
@@ -128,6 +149,9 @@ async function varianDijual(varianId: string, penghubung: Penghubung = db) {
         eq(produk.aktif, true),
       ),
     );
+  const [baris] = kunci
+    ? await cari.for("share", { of: [varian, produk] })
+    : await cari;
   return baris;
 }
 
@@ -141,7 +165,7 @@ async function bacaSaldo(
   { kunci = false }: { kunci?: boolean } = {},
 ) {
   const cari = penghubung
-    .select({ email: user.email, saldo: user.saldo })
+    .select({ email: user.email, saldo: user.saldo, nonaktif: user.nonaktif })
     .from(user)
     .where(and(eq(user.id, idMember), eq(user.peran, "Member")));
   const [baris] = kunci ? await cari.for("update") : await cari;
@@ -175,13 +199,22 @@ async function bacaSisaJatah(
     produkId,
     emailMember,
     batasPerMember,
-  }: { produkId: string; emailMember: string; batasPerMember: number },
+    sekarang,
+  }: {
+    produkId: string;
+    emailMember: string;
+    batasPerMember: number;
+    sekarang: Date;
+  },
 ) {
+  const periode = periodeJatahHarian(sekarang);
   const pesananGratis = await penghubung
     .select({
       produk: varian.produkId,
       metode: pesanan.metode,
       email: pesanan.email,
+      jumlah: pesanan.jumlah,
+      waktuBayar: pesanan.waktuBayar,
     })
     .from(pesanan)
     .innerJoin(varian, eq(pesanan.varianId, varian.id))
@@ -189,6 +222,8 @@ async function bacaSisaJatah(
       and(
         eq(varian.produkId, produkId),
         eq(pesanan.metode, "Gratis"),
+        gte(pesanan.waktuBayar, periode.mulai),
+        lt(pesanan.waktuBayar, periode.sebelum),
         sql`strpos(lower(${pesanan.email}), ${emailBaku(emailMember)}) > 0`,
       ),
     );
@@ -197,27 +232,57 @@ async function bacaSisaJatah(
     emailMember,
     batasPerMember,
     pesanan: pesananGratis,
+    periode,
   });
 }
 
-/**
- * Isi form checkout sebuah Varian (PRD §5.2): nama Produk dan Varian, Harga jual, dan Perkiraan bayar,
- * yaitu nominal yang akan dikirim ke Qrispy sebelum Qrispy menambahkan Kode unik (docs/DESIGN.md "Rincian
- * Total bayar"). Bila `idMember` diisi, yaitu Member sedang login, hasilnya juga membawa bayar dengan saldo tanpa
- * Voucher menurut bayarSaldo (PRD §15.7); untuk Tamu `saldo` null. `gratis` menandai Varian Produk gratis (PRD §16.1).
- * Bila Produk-nya Produk gratis dan Member sedang login, `jatah` adalah Sisa jatah Member itu menurut sisaJatah
- * (PRD §16.2, §16.3); selain itu `jatah` null. Hasilnya null bila Varian itu tidak bisa dibeli (PRD §3.7).
- */
+/** Ringkasan jatah harian untuk Halaman Produk dan Checkout. */
+export async function bacaJatahHarianProduk(bahan: {
+  produkId: string;
+  emailMember: string;
+  batasPerMember: number;
+}) {
+  const jatah = await bacaSisaJatah(db, { ...bahan, sekarang: new Date() });
+  return {
+    batasPerMember: jatah.batasPerMember,
+    jatahTerpakai: jatah.jatahTerpakai,
+    sisaJatah: jatah.sisaJatah,
+    teksJatah: jatah.teksJatah,
+    pesanJatahHabis: jatah.pesanJatahHabis,
+    resetBerikutnya: jatah.resetBerikutnya,
+  };
+}
+
+/** Harga jual per Item stok, Stok Varian, Saldo, dan jatah harian untuk form Checkout. */
 export async function bacaCheckout(
   varianId: string,
-  { idMember = null }: { idMember?: string | null } = {},
+  {
+    idMember = null,
+    jumlah = 1,
+  }: { idMember?: string | null; jumlah?: number } = {},
 ) {
   const dijual = await varianDijual(varianId);
   if (!dijual) return null;
-  const member = idMember === null ? null : await bacaSaldo(db, idMember);
+  const [member, { stokVarian }] = await Promise.all([
+    idMember === null ? null : bacaSaldo(db, idMember),
+    bacaStokVarian(varianId),
+  ]);
   const { namaProduk, namaVarian, hargaJual } = dijual;
+  const jatah =
+    member && !member.nonaktif && dijual.gratis
+      ? await bacaJatahHarianProduk({
+          produkId: dijual.produkId,
+          emailMember: member.email,
+          batasPerMember: batasPerMemberProdukGratis(dijual),
+        })
+      : null;
+  const jumlahAwal = batasiJumlahPesanan(
+    jumlah,
+    batasJumlahPesanan(stokVarian, jatah?.sisaJatah),
+  );
+  const hargaJualPesanan = hargaPesanan(hargaJual, jumlahAwal);
   const { nominal } = nominalTagihanQris({
-    hargaJual,
+    hargaJual: hargaJualPesanan,
     potonganVoucher: POTONGAN_VOUCHER_TANPA_VOUCHER,
   });
   return {
@@ -225,23 +290,18 @@ export async function bacaCheckout(
     namaProduk,
     namaVarian,
     hargaJual,
+    jumlah: jumlahAwal,
+    stokVarian,
     perkiraanBayar: nominal,
     gratis: dijual.gratis,
     saldo:
       member &&
       bayarSaldo({
         saldo: member.saldo,
-        hargaJual,
+        hargaJual: hargaJualPesanan,
         potonganVoucher: POTONGAN_VOUCHER_TANPA_VOUCHER,
       }),
-    jatah:
-      member && dijual.gratis
-        ? await bacaSisaJatah(db, {
-            produkId: dijual.produkId,
-            emailMember: member.email,
-            batasPerMember: batasPerMemberProdukGratis(dijual),
-          })
-        : null,
+    jatah,
   };
 }
 
@@ -303,6 +363,7 @@ async function periksaCheckout(
   {
     varianDijual,
     varianId,
+    jumlah,
     email,
     kodeVoucher,
     member,
@@ -311,6 +372,7 @@ async function periksaCheckout(
   }: {
     varianDijual: VarianDijual | undefined;
     varianId: string;
+    jumlah: number;
     email: string;
     kodeVoucher: string | null;
     member: boolean;
@@ -326,14 +388,25 @@ async function periksaCheckout(
     .where(and(eq(user.peran, "Member"), eq(user.nonaktif, true)));
   const pesananLain = await bacaPesananMenunggu(penghubung);
   const { stokVarian } = await bacaStokVarian(varianId, penghubung);
+  const bahan = {
+    varianDijual,
+    memberNonaktif: emailMilikMemberNonaktif({ email, semuaMemberNonaktif }),
+    batasPesananMenunggu: batasPesananMenunggu({ email, pesananLain }),
+    stokVarian,
+    jumlah,
+  };
+  const awal = hasilCheckout({ ...bahan, voucher: null });
+  if (awal.hasil !== "boleh") return awal;
+
+  const hargaJual = hargaPesanan(awal.varianDijual.hargaJual, jumlah);
   const voucherDinilai =
-    kodeVoucher !== null && varianDijual
+    kodeVoucher !== null
       ? await nilaiVoucherCheckout(penghubung, {
           kode: kodeVoucher,
           varian: {
-            produk: varianDijual.produkId,
-            kategori: varianDijual.kategoriId,
-            hargaJual: varianDijual.hargaJual,
+            produk: awal.varianDijual.produkId,
+            kategori: awal.varianDijual.kategoriId,
+            hargaJual,
           },
           emailCheckout: email,
           member,
@@ -342,26 +415,23 @@ async function periksaCheckout(
       : null;
   const voucherDipakai = voucherDinilai?.dipakai ? voucherDinilai : null;
   const bayar =
-    saldo !== null && varianDijual
+    saldo !== null
       ? bayarSaldo({
           saldo,
-          hargaJual: varianDijual.hargaJual,
+          hargaJual,
           potonganVoucher:
             voucherDipakai?.potonganVoucher ?? POTONGAN_VOUCHER_TANPA_VOUCHER,
         })
       : null;
   const hasil = hasilCheckout({
-    varianDijual,
-    memberNonaktif: emailMilikMemberNonaktif({ email, semuaMemberNonaktif }),
-    batasPesananMenunggu: batasPesananMenunggu({ email, pesananLain }),
-    stokVarian,
+    ...bahan,
     voucher: voucherDinilai,
     saldo: bayar,
   });
   // Checkout yang boleh membawa Voucher yang dipakai, atau null bila kode voucher tidak diisi, dan bayar dengan
   // saldo-nya, atau null bila dibayar dengan QRIS.
   return hasil.hasil === "boleh"
-    ? { ...hasil, voucher: voucherDipakai, bayar }
+    ? { ...hasil, hargaJual, voucher: voucherDipakai, bayar }
     : hasil;
 }
 
@@ -373,7 +443,7 @@ type HasilCheckoutDitolak =
   | { hasil: "tidak-dijual" }
   | { hasil: "produk-gratis" }
   | { hasil: "member-nonaktif" }
-  | { hasil: "stok-habis" }
+  | Exclude<ReturnType<typeof periksaJumlahPesanan>, { hasil: "boleh" }>
   | { hasil: "voucher-ditolak"; alasan: AlasanVoucherDitolak; pesan: string }
   | { hasil: "saldo-kurang"; saldo: number; harusDibayar: number }
   | HasilPesananMenunggu;
@@ -411,14 +481,13 @@ function pesananMenungguDiBrowser(
 type HasilBuatPesanan =
   | { hasil: "dibuat"; tautan: string }
   | { hasil: "qris-gagal" }
+  | { hasil: "qris-melebihi-batas" }
   | HasilCheckoutDitolak;
 
 const QRIS_GAGAL = { hasil: "qris-gagal" } as const;
-const STOK_HABIS = { hasil: "stok-habis" } as const;
-const TIDAK_DIJUAL = { hasil: "tidak-dijual" } as const;
 
 /** Hasil transaksi checkout bila Voucher yang dipakai atau potongannya berubah sejak QRIS diminta. */
-const VOUCHER_BERUBAH = { hasil: "voucher-berubah" } as const;
+const TAGIHAN_BERUBAH = { hasil: "tagihan-berubah" } as const;
 
 /** Kode voucher yang diisi Pembeli, atau null bila isiannya kosong atau hanya spasi. */
 const kodeVoucherDiisi = (kode: string | null) =>
@@ -449,7 +518,7 @@ const kodeVoucherDiisi = (kode: string | null) =>
  *   Nomor Pesanan sebagai payment_reference.
  * - Bila Qrispy gagal, atau nominal QRIS-nya tidak cocok (periksaTagihanQris), QRIS itu dibatalkan dan
  *   tidak ada Pesanan yang tersisa.
- * - Pesanan, baris pertama Riwayat status Pesanan, Penahanan satu Item stok Tersedia dari Varian itu
+ * - Pesanan, baris pertama Riwayat status Pesanan, Penahanan seluruh jumlah Item stok Tersedia dari Varian itu
  *   (PRD §5.3), dan pekerjaan kedaluwarsa pada waktu kedaluwarsa QRIS-nya (PRD §5.8) ditulis dalam satu
  *   transaksi. Item stok Ditahan mencatat Pesanan yang menahannya.
  * - Di dalam transaksi itu, pemeriksaan checkout diulang sebelum Item stok ditahan. Checkout bersamaan dengan
@@ -466,12 +535,14 @@ const kodeVoucherDiisi = (kode: string | null) =>
 export async function buatPesanan(
   {
     varianId,
+    jumlah = 1,
     email,
     tautanDiBrowser = [],
     kodeVoucher = null,
     member = false,
   }: {
     varianId: string;
+    jumlah?: number;
     email: string;
     tautanDiBrowser?: readonly string[];
     kodeVoucher?: string | null;
@@ -488,6 +559,7 @@ export async function buatPesanan(
     const pemeriksaan = await periksaCheckout(db, {
       varianDijual: await varianDijual(varianId),
       varianId,
+      jumlah,
       email,
       kodeVoucher: kode,
       member,
@@ -496,13 +568,12 @@ export async function buatPesanan(
     if (pemeriksaan.hasil !== "boleh") {
       return checkoutDitolak(pemeriksaan, tautanDiBrowser);
     }
-    const dijual = pemeriksaan.varianDijual;
-    const voucherDipakai = pemeriksaan.voucher;
-
-    const { hargaJual } = dijual;
+    const { hargaJual, voucher: voucherDipakai } = pemeriksaan;
     const potonganVoucher =
       voucherDipakai?.potonganVoucher ?? POTONGAN_VOUCHER_TANPA_VOUCHER;
     const { nominal } = nominalTagihanQris({ hargaJual, potonganVoucher });
+    if (!tagihanQrisDalamBatas(nominal))
+      return { hasil: "qris-melebihi-batas" };
 
     const nomor = buatNomorPesanan();
 
@@ -543,13 +614,13 @@ export async function buatPesanan(
           sql`select pg_advisory_xact_lock(hashtext(${KUNCI_BATAS_PESANAN_MENUNGGU}), hashtext(${emailBaku(email)}))`,
         );
 
-        // Pemeriksaan checkout diulang dengan urutan yang sama, untuk Varian yang dijual saat pemeriksaan
-        // pertama, sehingga batas Pesanan menunggu tetap didahulukan sebelum stok habis. Voucher yang dipakai
+        // Pemeriksaan checkout diulang dengan data Produk dan Varian saat ini. Voucher yang dipakai
         // dikunci sampai transaksi ini selesai, jadi checkout lain dengan Voucher yang sama menunggu di sini
         // lalu menghitung Pesanan yang disimpan transaksi ini (PRD §8.5).
         const pemeriksaanUlang = await periksaCheckout(tx, {
-          varianDijual: dijual,
+          varianDijual: await varianDijual(varianId, tx, true),
           varianId,
+          jumlah,
           email,
           kodeVoucher: kode,
           member,
@@ -560,39 +631,16 @@ export async function buatPesanan(
         }
         const voucherUlang = pemeriksaanUlang.voucher;
         if (
+          pemeriksaanUlang.hargaJual !== hargaJual ||
           voucherUlang?.voucherId !== voucherDipakai?.voucherId ||
           voucherUlang?.potonganVoucher !== voucherDipakai?.potonganVoucher
         ) {
-          return VOUCHER_BERUBAH;
+          return TAGIHAN_BERUBAH;
         }
 
-        // Harga modal Varian saat ini dicatat di Pesanan, atau null bila Varian itu belum punya Harga modal
-        // (PRD §14.1). Baris Varian dikunci FOR SHARE sampai Pesanan tersimpan, sebelum Item stok seperti
-        // urutan kunci pengisian Item stok dan hapus Varian, supaya isi pertama Harga modal yang disimpan
-        // bersamaan (ubahVarian) tidak melewatkan Pesanan ini. Varian yang terhapus selagi checkout menunggu
-        // kunci ini tidak dijual lagi.
-        const [harga] = await tx
-          .select({ hargaModal: varian.hargaModal })
-          .from(varian)
-          .where(eq(varian.id, varianId))
-          .for("share");
-        if (!harga) return TIDAK_DIJUAL;
-
-        // Penahanan Item stok (PRD §5.3). Item stok yang sedang dikunci checkout lain dilewati, supaya
-        // dua checkout bersamaan tidak pernah menahan Item stok yang sama. Bila Item stok terakhirnya
-        // sedang dikunci checkout lain yang belum selesai, checkout ini ditolak karena stok habis.
-        const [tersedia] = await tx
-          .select({ id: itemStok.id })
-          .from(itemStok)
-          .where(
-            and(
-              eq(itemStok.varianId, varianId),
-              eq(itemStok.status, "Tersedia"),
-            ),
-          )
-          .limit(1)
-          .for("update", { skipLocked: true });
-        if (!tersedia) return STOK_HABIS;
+        const tersedia = await kunciItemStokTersedia(tx, varianId, jumlah);
+        const cekJumlah = periksaJumlahPesanan(jumlah, tersedia.length);
+        if (cekJumlah.hasil !== "boleh") return cekJumlah;
 
         const [{ id }] = await tx
           .insert(pesanan)
@@ -601,8 +649,9 @@ export async function buatPesanan(
             tautan,
             email,
             varianId,
+            jumlah,
             hargaJual,
-            hargaModal: harga.hargaModal,
+            hargaModal: pemeriksaanUlang.varianDijual.hargaModal,
             potonganVoucher,
             kodeUnik: tagihan.rincian.kodeUnik,
             totalBayar: tagihan.rincian.totalBayar,
@@ -620,10 +669,10 @@ export async function buatPesanan(
           status: "Menunggu Pembayaran",
           pelaku: "Pembeli",
         });
-        await tx
-          .update(itemStok)
-          .set({ status: "Ditahan", pesananId: id })
-          .where(eq(itemStok.id, tersedia.id));
+        await tetapkanItemStok(tx, tersedia, {
+          status: "Ditahan",
+          pesananId: id,
+        });
         await jadwalkanKedaluwarsaPesanan(
           { pesananId: id, kedaluwarsaPada: qris.expiredAt },
           tx,
@@ -639,10 +688,10 @@ export async function buatPesanan(
     }
     if (hasil.hasil === "dibuat") return hasil;
     await batalkanQrisTakTerpakai(qrispy, qris);
-    if (hasil.hasil !== VOUCHER_BERUBAH.hasil) return hasil;
+    if (hasil.hasil !== TAGIHAN_BERUBAH.hasil) return hasil;
     if (percobaan >= BATAS_PERCOBAAN_NOMOR) {
       console.error(
-        `Checkout Varian ${varianId} dihentikan: potongan Voucher berubah di setiap ${percobaan} percobaan.`,
+        `Checkout Varian ${varianId} dihentikan: Harga jual atau potongan voucher berubah di setiap ${percobaan} percobaan.`,
       );
       return QRIS_GAGAL;
     }
@@ -664,12 +713,12 @@ type HasilBuatPesananSaldo =
  *   dari Harga jual − potongan voucher ditolak dengan saldo dan yang harus dibayar untuk pesannya.
  * - Semua pemeriksaan dan penulisan terjadi dalam satu transaksi. Urutan kuncinya: kunci batas Pesanan menunggu per
  *   email, lalu baris user Member (seperti setiap perubahan saldo di src/server/saldo.ts), lalu Voucher yang dipakai,
- *   baris Varian FOR SHARE, dan satu Item stok Tersedia, sama seperti buatPesanan. Karena itu saldo yang dikurangi
+ *   serta seluruh Item stok Tersedia yang dibutuhkan, sama seperti buatPesanan. Karena itu saldo yang dikurangi
  *   Admin bersamaan dinilai dengan saldo terbarunya, dan saldo tidak pernah negatif (PRD §15.1).
  * - Bila berhasil: saldo berkurang sebesar Total bayar, Riwayat saldo mencatat baris Pembelian dengan Nomor
  *   Pesanan-nya (PRD §15.2), Pesanan dibuat Selesai dengan Metode Saldo, Kode unik Rp 0, Biaya transaksi Rp 0, dan
  *   waktu bayar sama dengan waktu dibuatnya, Riwayat status Pesanan mencatat satu perubahan "Selesai" oleh
- *   "Pembeli (saldo)" (PRD §5.7 ▶ Keputusan 2026-11-20), satu Item stok Tersedia menjadi Terkirim dengan nama
+ *   "Pembeli (saldo)" (PRD §5.7 ▶ Keputusan 2026-11-20), seluruh Item stok Tersedia yang dipesan menjadi Terkirim dengan nama
  *   kolom Format Item stok saat itu (PRD §4.1), dan email "Pesanan selesai" dijadwalkan (PRD §6.3).
  * - Bila salah satunya tidak bisa, misalnya Item stok terakhirnya sedang dikunci checkout lain, tidak ada yang
  *   berubah, dan checkout ditolak karena stok habis.
@@ -680,11 +729,13 @@ type HasilBuatPesananSaldo =
 export async function buatPesananSaldo(
   {
     varianId,
+    jumlah = 1,
     idMember,
     tautanDiBrowser = [],
     kodeVoucher = null,
   }: {
     varianId: string;
+    jumlah?: number;
     idMember: string;
     tautanDiBrowser?: readonly string[];
     kodeVoucher?: string | null;
@@ -713,8 +764,9 @@ export async function buatPesananSaldo(
         if (!member) return { hasil: "tidak-ada-member" } as const;
 
         const pemeriksaan = await periksaCheckout(tx, {
-          varianDijual: await varianDijual(varianId, tx),
+          varianDijual: await varianDijual(varianId, tx, true),
           varianId,
+          jumlah,
           email: member.email,
           kodeVoucher: kode,
           member: true,
@@ -724,38 +776,20 @@ export async function buatPesananSaldo(
         if (pemeriksaan.hasil !== "boleh") {
           return checkoutDitolak(pemeriksaan, tautanDiBrowser);
         }
-        const { bayar, voucher: voucherDipakai } = pemeriksaan;
+        const {
+          bayar,
+          varianDijual: dijual,
+          voucher: voucherDipakai,
+        } = pemeriksaan;
         if (bayar?.saldoSesudah == null) {
           throw new Error(
             `Pesanan saldo untuk Varian ${varianId} lolos pemeriksaan checkout tanpa saldo yang cukup. Periksa hasilCheckout di src/domain/checkout.ts.`,
           );
         }
 
-        // Harga modal dan Format Item stok saat ini. Baris Varian dikunci FOR SHARE sebelum Item stok, seperti
-        // buatPesanan.
-        const [harga] = await tx
-          .select({
-            hargaModal: varian.hargaModal,
-            formatItemStok: produk.formatItemStok,
-          })
-          .from(varian)
-          .innerJoin(produk, eq(varian.produkId, produk.id))
-          .where(eq(varian.id, varianId))
-          .for("share", { of: varian });
-        if (!harga) return TIDAK_DIJUAL;
-
-        const [tersedia] = await tx
-          .select({ id: itemStok.id })
-          .from(itemStok)
-          .where(
-            and(
-              eq(itemStok.varianId, varianId),
-              eq(itemStok.status, "Tersedia"),
-            ),
-          )
-          .limit(1)
-          .for("update", { skipLocked: true });
-        if (!tersedia) return STOK_HABIS;
+        const tersedia = await kunciItemStokTersedia(tx, varianId, jumlah);
+        const cekJumlah = periksaJumlahPesanan(jumlah, tersedia.length);
+        if (cekJumlah.hasil !== "boleh") return cekJumlah;
 
         const waktu = sekarang();
         const [{ id }] = await tx
@@ -765,8 +799,9 @@ export async function buatPesananSaldo(
             tautan,
             email: member.email,
             varianId,
+            jumlah,
             hargaJual: bayar.hargaJual,
-            hargaModal: harga.hargaModal,
+            hargaModal: dijual.hargaModal,
             potonganVoucher: bayar.potonganVoucher,
             kodeUnik: bayar.kodeUnik,
             biayaTransaksi: bayar.biayaTransaksi,
@@ -784,14 +819,11 @@ export async function buatPesananSaldo(
           status: "Selesai",
           pelaku: PELAKU_BAYAR_SALDO,
         });
-        await tx
-          .update(itemStok)
-          .set({
-            status: "Terkirim",
-            pesananId: id,
-            formatSaatTerkirim: harga.formatItemStok,
-          })
-          .where(eq(itemStok.id, tersedia.id));
+        await tetapkanItemStok(tx, tersedia, {
+          status: "Terkirim",
+          pesananId: id,
+          formatSaatTerkirim: dijual.formatItemStok,
+        });
         await tx
           .update(user)
           .set({ saldo: bayar.saldoSesudah })
@@ -823,8 +855,19 @@ type HasilBuatPesananGratis =
   | { hasil: "tidak-gratis" }
   | { hasil: "tidak-login" }
   | HasilPesananMenunggu
-  | { hasil: "stok-habis" }
-  | { hasil: "jatah-habis"; pesan: string };
+  | Exclude<ReturnType<typeof periksaJumlahPesanan>, { hasil: "boleh" }>
+  | {
+      hasil: "jatah-habis";
+      sisaJatah: number;
+      pesan: string;
+      resetBerikutnya: Date;
+    }
+  | {
+      hasil: "jatah-kurang";
+      sisaJatah: number;
+      pesan: string;
+      resetBerikutnya: Date;
+    };
 
 /**
  * "Ambil gratis" satu Varian Produk gratis oleh Member itu (PRD §16.3): membuat Pesanan gratis yang langsung Selesai,
@@ -839,7 +882,7 @@ type HasilBuatPesananGratis =
  *   kedua menghitung Pesanan gratis yang disimpan yang pertama, sehingga Batas per Member tidak terlewati.
  * - Bila berhasil: Pesanan dibuat Selesai dengan Metode Gratis, nominal NOMINAL_PESANAN_GRATIS (PRD §16.5), Harga
  *   modal Varian saat itu (null bila belum ada, PRD §14.1), dan waktu bayar sama dengan waktu dibuatnya. Riwayat
- *   status Pesanan mencatat satu perubahan "Selesai" oleh "Pembeli (gratis)", satu Item stok Tersedia menjadi Terkirim
+ *   status Pesanan mencatat satu perubahan "Selesai" oleh "Pembeli (gratis)", seluruh Item stok Tersedia yang dipesan menjadi Terkirim
  *   dengan nama kolom Format Item stok saat itu (PRD §4.1), dan email "Pesanan selesai" dijadwalkan (PRD §6.3).
  * - Bila Item stok terakhirnya sedang dikunci checkout lain, tidak ada yang berubah, dan pengambilan ditolak karena
  *   stok habis.
@@ -850,10 +893,12 @@ type HasilBuatPesananGratis =
 export async function buatPesananGratis(
   {
     varianId,
+    jumlah = 1,
     idMember,
     tautanDiBrowser = [],
   }: {
     varianId: string;
+    jumlah?: number;
     idMember: string | null;
     tautanDiBrowser?: readonly string[];
   },
@@ -867,7 +912,7 @@ export async function buatPesananGratis(
     const tautan = tautanPesananAcak();
     try {
       return await db.transaction(async (tx) => {
-        const [member] =
+        const [pemilik] =
           idMember === null
             ? []
             : await tx
@@ -882,13 +927,20 @@ export async function buatPesananGratis(
                 );
         // Kunci yang sama dengan buatPesanan, supaya pengambilan dan checkout bersamaan dengan email ini dinilai satu
         // per satu terhadap Pesanan yang baru disimpan (PRD §5.4, §16.3).
-        if (member) {
+        if (pemilik) {
           await tx.execute(
-            sql`select pg_advisory_xact_lock(hashtext(${KUNCI_BATAS_PESANAN_MENUNGGU}), hashtext(${emailBaku(member.email)}))`,
+            sql`select pg_advisory_xact_lock(hashtext(${KUNCI_BATAS_PESANAN_MENUNGGU}), hashtext(${emailBaku(pemilik.email)}))`,
           );
         }
 
-        const dijual = await varianDijual(varianId, tx);
+        const sesi =
+          pemilik && idMember
+            ? await bacaSaldo(tx, idMember, { kunci: true })
+            : null;
+        const member = sesi && !sesi.nonaktif ? sesi : null;
+        // Gunakan waktu yang sama untuk penilaian jatah dan penyimpanan Pesanan ini.
+        const dijual = await varianDijual(varianId, tx, true);
+        const waktu = sekarang();
         const { stokVarian } = await bacaStokVarian(varianId, tx);
         const pemeriksaan = hasilAmbilGratis({
           varianDijual: dijual,
@@ -903,10 +955,12 @@ export async function buatPesananGratis(
                     produkId: dijual.produkId,
                     emailMember: member.email,
                     batasPerMember: batasPerMemberProdukGratis(dijual),
+                    sekarang: waktu,
                   }),
                 }
               : null,
           stokVarian,
+          jumlah,
         });
         if (pemeriksaan.hasil === "pesanan-menunggu") {
           return pesananMenungguDiBrowser(
@@ -914,40 +968,25 @@ export async function buatPesananGratis(
             tautanDiBrowser,
           );
         }
+        if (
+          pemeriksaan.hasil === "jatah-habis" ||
+          pemeriksaan.hasil === "jatah-kurang"
+        ) {
+          return {
+            ...pemeriksaan,
+            resetBerikutnya: periodeJatahHarian(waktu).sebelum,
+          };
+        }
         if (pemeriksaan.hasil !== "boleh") return pemeriksaan;
         if (!member) {
           throw new Error(
-            `Pesanan gratis untuk Varian ${varianId} lolos pemeriksaan tanpa Member yang login. Periksa hasilAmbilGratis di src/domain/produk-gratis.ts.`,
+            "Pesanan gratis lolos pemeriksaan tanpa Member. Periksa hasilAmbilGratis.",
           );
         }
+        const tersedia = await kunciItemStokTersedia(tx, varianId, jumlah);
+        const cekJumlah = periksaJumlahPesanan(jumlah, tersedia.length);
+        if (cekJumlah.hasil !== "boleh") return cekJumlah;
 
-        // Harga modal dan Format Item stok saat ini. Baris Varian dikunci FOR SHARE sebelum Item stok, seperti
-        // buatPesanan.
-        const [harga] = await tx
-          .select({
-            hargaModal: varian.hargaModal,
-            formatItemStok: produk.formatItemStok,
-          })
-          .from(varian)
-          .innerJoin(produk, eq(varian.produkId, produk.id))
-          .where(eq(varian.id, varianId))
-          .for("share", { of: varian });
-        if (!harga) return TIDAK_DIJUAL;
-
-        const [tersedia] = await tx
-          .select({ id: itemStok.id })
-          .from(itemStok)
-          .where(
-            and(
-              eq(itemStok.varianId, varianId),
-              eq(itemStok.status, "Tersedia"),
-            ),
-          )
-          .limit(1)
-          .for("update", { skipLocked: true });
-        if (!tersedia) return STOK_HABIS;
-
-        const waktu = sekarang();
         const [{ id }] = await tx
           .insert(pesanan)
           .values({
@@ -955,8 +994,9 @@ export async function buatPesananGratis(
             tautan,
             email: member.email,
             varianId,
+            jumlah,
             ...NOMINAL_PESANAN_GRATIS,
-            hargaModal: harga.hargaModal,
+            hargaModal: pemeriksaan.varianDijual.hargaModal,
             metode: "Gratis",
             status: "Selesai",
             waktuBayar: waktu,
@@ -968,14 +1008,11 @@ export async function buatPesananGratis(
           status: "Selesai",
           pelaku: PELAKU_GRATIS,
         });
-        await tx
-          .update(itemStok)
-          .set({
-            status: "Terkirim",
-            pesananId: id,
-            formatSaatTerkirim: harga.formatItemStok,
-          })
-          .where(eq(itemStok.id, tersedia.id));
+        await tetapkanItemStok(tx, tersedia, {
+          status: "Terkirim",
+          pesananId: id,
+          formatSaatTerkirim: pemeriksaan.varianDijual.formatItemStok,
+        });
         await jadwalkanEmailPesananSelesai(id, tx);
         return { hasil: "dibuat", tautan } as const;
       });
@@ -994,39 +1031,48 @@ export async function buatPesananGratis(
  * ITEM_STOK_KEY.
  */
 export async function bacaItemStokTerkirim(pesananId: string) {
-  const [terkirim] = await db
+  const terkirim = await db
     .select({
+      id: itemStok.id,
       isiTerenkripsi: itemStok.isiTerenkripsi,
       formatSaatTerkirim: itemStok.formatSaatTerkirim,
     })
     .from(itemStok)
     .where(
       and(eq(itemStok.pesananId, pesananId), eq(itemStok.status, "Terkirim")),
-    );
-  if (!terkirim) return null;
-  if (!terkirim.formatSaatTerkirim) {
-    throw new Error(
-      `Item stok yang Terkirim ke Pesanan ${pesananId} tidak mencatat nama kolomnya, padahal nama kolom Format Item stok selalu dicatat saat Item stok Terkirim (PRD §4.1). Periksa item_stok.format_saat_terkirim untuk Pesanan itu di database.`,
-    );
-  }
-  return kolomItemStokTerkirim({
-    formatSaatTerkirim: terkirim.formatSaatTerkirim,
-    nilai: bukaItemStok(terkirim.isiTerenkripsi),
+    )
+    .orderBy(itemStok.id);
+  if (terkirim.length === 0) return null;
+
+  return terkirim.map(({ id, formatSaatTerkirim, isiTerenkripsi }) => {
+    if (!formatSaatTerkirim) {
+      throw new Error(
+        `Item stok ${id} untuk Pesanan ${pesananId} tidak memiliki Format Item stok saat dikirim. Periksa item_stok.format_saat_terkirim.`,
+      );
+    }
+    return {
+      id,
+      kolom: kolomItemStokTerkirim({
+        formatSaatTerkirim,
+        nilai: bukaItemStok(isiTerenkripsi),
+      }),
+    };
   });
 }
 
-/**
- * Kolom-kolom Item stok Pesanan Selesai itu menurut bacaItemStokTerkirim. Melempar galat bila Pesanan itu
- * tidak punya Item stok Terkirim, karena Pesanan Selesai selalu sudah dikirimi Item stok (PRD §5.7).
- */
-async function bacaItemStokPesananSelesai(pesananId: string, nomor: string) {
-  const kolom = await bacaItemStokTerkirim(pesananId);
-  if (!kolom) {
+/** Pesanan Selesai harus memiliki seluruh Item stok yang dipesan. */
+async function bacaItemStokPesananSelesai(
+  pesananId: string,
+  nomor: string,
+  jumlah: number,
+) {
+  const terkirim = await bacaItemStokTerkirim(pesananId);
+  if (!terkirim || terkirim.length !== jumlah) {
     throw new Error(
-      `Pesanan ${nomor} Selesai tetapi tidak punya Item stok Terkirim, padahal Pesanan Selesai selalu sudah dikirimi Item stok (PRD §5.7). Periksa item_stok dengan pesanan_id Pesanan itu di database.`,
+      `Jumlah Item stok Terkirim untuk Pesanan Selesai ${nomor} tidak sesuai. Periksa item_stok dengan pesanan_id Pesanan itu di database.`,
     );
   }
-  return kolom;
+  return terkirim;
 }
 
 /**
@@ -1045,6 +1091,7 @@ export async function bacaPesananLewatTautan(tautan: string) {
       id: pesanan.id,
       nomorPesanan: pesanan.nomorPesanan,
       status: pesanan.status,
+      jumlah: pesanan.jumlah,
       produkId: produk.id,
       namaProduk: produk.nama,
       namaVarian: varian.nama,
@@ -1084,7 +1131,7 @@ export async function bacaPesananLewatTautan(tautan: string) {
       metode,
     },
     itemStok: itemStokTampil(baris.status)
-      ? await bacaItemStokPesananSelesai(id, baris.nomorPesanan)
+      ? await bacaItemStokPesananSelesai(id, baris.nomorPesanan, baris.jumlah)
       : null,
     dibacaPada: new Date(),
   };

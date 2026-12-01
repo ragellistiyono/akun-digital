@@ -4,7 +4,8 @@
 import type { Metode } from "./bayar-saldo";
 import type { HasilBatasPesananMenunggu } from "./batas-pesanan-menunggu";
 import { emailSama } from "./kesamaan-email";
-import { varianHabis } from "./stok-varian";
+import { periksaJumlahPesanan } from "./jumlah-pesanan";
+import { dalamRentang, rentangWaktuToko } from "./rentang-waktu-toko";
 
 /**
  * Nominal yang dicatat setiap Pesanan gratis (PRD §16.5): Harga jual, potongan voucher, Kode unik, Total bayar, dan
@@ -66,68 +67,81 @@ export function keteranganProdukGratis({
 }: {
   batasPerMember: number;
 }) {
-  return `Gratis khusus Member, maksimal ${batasPerMember} per Member`;
+  return `Gratis khusus Member, maksimal ${batasPerMember} per Member per hari`;
 }
 
-/** Pesanan yang diperiksa untuk jatah terpakai: Produk-nya, Metode-nya, dan email-nya. */
-type PesananJatah = { produk: string; metode: Metode; email: string };
+const JAM_RESET_JATAH = 7;
+const JEDA_DARI_AWAL_HARI_MS = JAM_RESET_JATAH * 60 * 60 * 1000;
+export const PUKUL_RESET_JATAH = `${String(JAM_RESET_JATAH).padStart(2, "0")}:00 WIB`;
 
-/**
- * Sisa jatah seorang Member untuk satu Produk gratis (PRD §16.2, tests/golden/batas-per-member.json):
- * - jatah terpakai = jumlah Pesanan bermetode Gratis untuk Produk itu, dari semua Variannya, yang emailnya sama dengan
- *   email Member menurut §7.4, sepanjang waktu. Pesanan QRIS dan Saldo dari Produk itu tidak dihitung;
- * - Sisa jatah = Batas per Member − jatah terpakai, paling kecil 0. Member boleh mengambil bila Sisa jatah lebih
- *   dari 0;
- * - `teksJatah` adalah baris "Jatah Anda: sisa N dari M" di Checkout (§16.3);
- * - `pesanJatahHabis` adalah "Anda sudah mengambil N dari batas M untuk Produk ini." bila Sisa jatah 0, yang tampil
- *   sebagai pengganti tombol "Ambil gratis" dan sebagai penolakan (§16.3), atau null bila masih ada sisa.
- *
- * `produk` adalah penanda Produk gratis itu, dengan bentuk yang sama seperti `produk` di setiap Pesanan. Hasilnya
- * membawa Batas per Member dan Pesanan yang dihitung sebagai bahan hitungnya.
- */
+/** Siklus harian Asia/Jakarta. Awalnya termasuk, instan reset berikutnya tidak termasuk. */
+export function periodeJatahHarian(sekarang: Date) {
+  const { hariIni } = rentangWaktuToko({
+    sekarang: new Date(sekarang.getTime() - JEDA_DARI_AWAL_HARI_MS),
+  });
+  return {
+    mulai: new Date(hariIni.mulai.getTime() + JEDA_DARI_AWAL_HARI_MS),
+    sebelum: new Date(hariIni.sebelum.getTime() + JEDA_DARI_AWAL_HARI_MS),
+  };
+}
+
+type PesananJatah = {
+  produk: string;
+  metode: Metode;
+  email: string;
+  jumlah: number;
+  waktuBayar: Date | null;
+};
+
+const PESAN_JATAH_HABIS = `Batas pengambilan akun gratis hari ini sudah habis (expired). Silakan tunggu reset berikutnya pada jam ${PUKUL_RESET_JATAH}.`;
+
+/** Menjumlahkan Item stok gratis dari semua Varian Produk dalam siklus aktif untuk satu Member. */
 export function sisaJatah<P extends PesananJatah>({
   produk,
   emailMember,
   batasPerMember,
   pesanan,
+  periode,
 }: {
   produk: string;
   emailMember: string;
   batasPerMember: number;
   pesanan: readonly P[];
+  periode: ReturnType<typeof periodeJatahHarian>;
 }) {
   const dihitung = pesanan.filter(
     (p) =>
       p.produk === produk &&
       p.metode === "Gratis" &&
-      emailSama(p.email, emailMember),
+      emailSama(p.email, emailMember) &&
+      p.waktuBayar !== null &&
+      dalamRentang(p.waktuBayar, periode),
   );
-  const jatahTerpakai = dihitung.length;
-  const sisa = Math.max(0, batasPerMember - jatahTerpakai);
+  const jatahTerpakai = dihitung.reduce((total, p) => total + p.jumlah, 0);
+  const sisa = sisaJatahSetelahAmbil(batasPerMember, jatahTerpakai);
   return {
     batasPerMember,
     jatahTerpakai,
     sisaJatah: sisa,
-    bolehAmbil: sisa > 0,
     teksJatah: `Jatah Anda: sisa ${sisa} dari ${batasPerMember}`,
-    pesanJatahHabis:
-      sisa > 0
-        ? null
-        : `Anda sudah mengambil ${jatahTerpakai} dari batas ${batasPerMember} untuk Produk ini.`,
+    pesanJatahHabis: sisa > 0 ? null : PESAN_JATAH_HABIS,
+    resetBerikutnya: periode.sebelum,
     dihitung,
   };
 }
 
-/** Hasil sisaJatah yang dipakai pemeriksaan "Ambil gratis": pesan jatah habisnya, atau null bila masih ada sisa. */
-type JatahDinilai = Pick<ReturnType<typeof sisaJatah>, "pesanJatahHabis">;
+export function sisaJatahSetelahAmbil(sisa: number, jumlah: number) {
+  return Math.max(0, sisa - jumlah);
+}
 
 type HasilAmbilGratis<V, P> =
   | { hasil: "tidak-dijual" }
   | { hasil: "tidak-gratis" }
   | { hasil: "tidak-login" }
   | { hasil: "pesanan-menunggu"; pesananMenunggu: P }
-  | { hasil: "stok-habis" }
-  | { hasil: "jatah-habis"; pesan: string }
+  | Exclude<ReturnType<typeof periksaJumlahPesanan>, { hasil: "boleh" }>
+  | { hasil: "jatah-habis"; sisaJatah: number; pesan: string }
+  | { hasil: "jatah-kurang"; sisaJatah: number; pesan: string }
   | { hasil: "boleh"; varianDijual: V };
 
 /**
@@ -139,7 +153,7 @@ type HasilAmbilGratis<V, P> =
  * 4. email Member yang masih punya Pesanan Menunggu Pembayaran menurut `batasPesananMenunggu` mengikuti batas Pesanan
  *    menunggu (PRD §5.4), dan hasilnya membawa Pesanan yang menghalangi itu;
  * 5. Varian dengan Stok Varian 0 ditolak karena stok habis (PRD §5.2);
- * 6. Sisa jatah 0 menurut `jatah` (hasil sisaJatah) ditolak dengan pesan jatah habisnya.
+ * 6. Sisa jatah dan Stok Varian harus dapat memenuhi seluruh jumlah.
  *
  * Bila tidak ada yang menolak, Pesanan gratis untuk Varian itu boleh dibuat, dan hasilnya membawa Varian itu.
  */
@@ -147,13 +161,15 @@ export function hasilAmbilGratis<V extends { gratis: boolean }, P>({
   varianDijual,
   member,
   stokVarian,
+  jumlah = 1,
 }: {
   varianDijual: V | undefined;
   member: {
     batasPesananMenunggu: HasilBatasPesananMenunggu<P>;
-    jatah: JatahDinilai;
+    jatah: { sisaJatah: number };
   } | null;
   stokVarian: number;
+  jumlah?: number;
 }): HasilAmbilGratis<V, P> {
   if (varianDijual === undefined) return { hasil: "tidak-dijual" };
   if (!varianDijual.gratis) return { hasil: "tidak-gratis" };
@@ -164,9 +180,24 @@ export function hasilAmbilGratis<V extends { gratis: boolean }, P>({
       pesananMenunggu: member.batasPesananMenunggu.pesananMenunggu,
     };
   }
-  if (varianHabis(stokVarian)) return { hasil: "stok-habis" };
-  if (member.jatah.pesanJatahHabis !== null) {
-    return { hasil: "jatah-habis", pesan: member.jatah.pesanJatahHabis };
+  const hasilJumlah = periksaJumlahPesanan(jumlah, stokVarian);
+  if (
+    hasilJumlah.hasil === "stok-habis" ||
+    hasilJumlah.hasil === "jumlah-tidak-sah"
+  ) {
+    return hasilJumlah;
   }
+  const sisa = member.jatah.sisaJatah;
+  if (sisa === 0) {
+    return { hasil: "jatah-habis", sisaJatah: sisa, pesan: PESAN_JATAH_HABIS };
+  }
+  if (jumlah > sisa) {
+    return {
+      hasil: "jatah-kurang",
+      sisaJatah: sisa,
+      pesan: `Sisa jatah hari ini ${sisa} Item stok. Kurangi jumlah atau coba kembali setelah reset pukul ${PUKUL_RESET_JATAH}.`,
+    };
+  }
+  if (hasilJumlah.hasil === "stok-kurang") return hasilJumlah;
   return { hasil: "boleh", varianDijual };
 }

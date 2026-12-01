@@ -23,8 +23,8 @@ type Cara = "kirim-item-stok" | "dana-dikembalikan";
 const PENEGASAN = {
   "kirim-item-stok": {
     judul: "Kirim Item stok?",
-    kalimat: (email: string) =>
-      `Kirim satu Item stok Tersedia dari Varian yang sama ke Pesanan ini? Pesanan menjadi Selesai, dan email "Pesanan selesai" dikirim ke ${email}. Aksi ini tidak bisa dibatalkan.`,
+    kalimat: (email: string, jumlah: string) =>
+      `Kirim ${jumlah} Item stok Tersedia dari Varian yang sama ke Pesanan ini? Pesanan menjadi Selesai, dan email "Pesanan selesai" dikirim ke ${email}. Aksi ini tidak bisa dibatalkan.`,
     tombol: "Ya, kirim Item stok",
     memproses: "Mengirim…",
   },
@@ -48,10 +48,13 @@ const PENEGASAN = {
 export function PenyelesaianBermasalah({
   pesananId,
   email,
+  jumlah,
 }: {
   pesananId: string;
   email: string;
+  jumlah: number;
 }) {
+  const jumlahDikirim = jumlah === 1 ? "satu" : String(jumlah);
   // Cara penyelesaian yang sedang ditegaskan, atau null bila Admin belum menekan salah satu tombol.
   const [ditegaskan, setDitegaskan] = useState<Cara | null>(null);
   const tombolKirim = useRef<HTMLButtonElement>(null);
@@ -75,9 +78,9 @@ export function PenyelesaianBermasalah({
       </h2>
       <p className="text-base text-pensil-redup">
         Pesanan ini sudah dibayar, tetapi Item stoknya belum terkirim. Kirim
-        satu Item stok Tersedia dari Varian yang sama, atau tandai Dana
-        Dikembalikan setelah uangnya dikembalikan di luar sistem. Keduanya tidak
-        bisa dibatalkan.
+        {jumlahDikirim} Item stok Tersedia dari Varian yang sama, atau tandai
+        Dana Dikembalikan setelah uangnya dikembalikan di luar sistem. Keduanya
+        tidak bisa dibatalkan.
       </p>
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap gap-3">
@@ -112,7 +115,7 @@ export function PenyelesaianBermasalah({
           <ModalPenegasan
             pemicu={ditegaskan === "kirim-item-stok" ? tombolKirim : tombolDana}
             judul={PENEGASAN[ditegaskan].judul}
-            rincian={PENEGASAN[ditegaskan].kalimat(email)}
+            rincian={PENEGASAN[ditegaskan].kalimat(email, jumlahDikirim)}
             labelYa={PENEGASAN[ditegaskan].tombol}
             labelProses={PENEGASAN[ditegaskan].memproses}
             aksi={aksi}

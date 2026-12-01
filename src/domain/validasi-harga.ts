@@ -1,4 +1,5 @@
 // Aturan Harga jual dan Harga normal sebuah Varian (PRD §3.2, §3.5).
+import { NOMINAL_QRIS_MAKSIMUM } from "./total-bayar";
 
 /** Harga jual terkecil, dalam rupiah (PRD §3.2). */
 export const HARGA_JUAL_MINIMUM = 1_000;
@@ -7,7 +8,7 @@ export const HARGA_JUAL_MINIMUM = 1_000;
  * Harga jual terbesar, dalam rupiah (PRD §3.2, ▶ Keputusan 2026-11-11), karena Qrispy hanya membuat
  * QRIS sampai Rp 499.000 untuk merchant standar.
  */
-export const HARGA_JUAL_MAKSIMUM = 499_000;
+export const HARGA_JUAL_MAKSIMUM = NOMINAL_QRIS_MAKSIMUM;
 
 export type AlasanHargaDitolak =
   | "harga-jual-kurang-dari-minimum"

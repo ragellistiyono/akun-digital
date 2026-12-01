@@ -5,7 +5,7 @@ import {
   test,
   type APIRequestContext,
   type Page,
-} from "@playwright/test";
+} from "./perlengkapan-toko";
 
 import { sisipkanProduk } from "../src/server/uji-katalog";
 

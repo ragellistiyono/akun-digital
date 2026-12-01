@@ -181,6 +181,10 @@ export async function aksiSelesaikanBermasalah(
       return { galat: pesanPenyelesaianTidakTersedia(hasil.status) };
     case "stok-habis":
       return { galat: PESAN_STOK_HABIS };
+    case "stok-kurang":
+      return {
+        galat: `Pesanan perlu ${hasil.jumlah} Item stok, tetapi Stok Varian tersisa ${hasil.stokVarian}. Isi Item stok Varian itu dulu, lalu tekan "Kirim Item stok" lagi.`,
+      };
     case "diselesaikan":
       // Detail Pesanan dibuat ulang dengan status barunya, begitu pula jumlah Pesanan Bermasalah di menu,
       // yang dihitung di layout dasbor admin.

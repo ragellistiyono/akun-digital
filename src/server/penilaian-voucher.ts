@@ -2,6 +2,7 @@
 // atau ditolak dengan pesan apa. Dipakai tombol "Pakai" dan pembuatan Pesanan di Checkout (src/server/pesanan.ts).
 import { eq, sql } from "drizzle-orm";
 
+import { hargaPesanan } from "@/domain/jumlah-pesanan";
 import { kelayakanVoucher } from "@/domain/kelayakan-voucher";
 import { kodeBaku } from "@/domain/kode-voucher";
 import { pemakaianVoucher } from "@/domain/pemakaian-voucher";
@@ -138,11 +139,13 @@ export async function nilaiVoucherCheckout(
 export async function nilaiVoucher({
   kode,
   varianId,
+  jumlah = 1,
   email,
   kepala,
 }: {
   kode: string;
   varianId: string;
+  jumlah?: number;
   email: string | null;
   kepala: Headers;
 }) {
@@ -153,7 +156,10 @@ export async function nilaiVoucher({
   if (!checkout) return null;
   return nilaiVoucherCheckout(db, {
     kode,
-    varian: checkout,
+    varian: {
+      ...checkout,
+      hargaJual: hargaPesanan(checkout.hargaJual, jumlah),
+    },
     emailCheckout: sesiMember ? sesiMember.user.email : emailAtauNull(email),
     member: sesiMember !== null,
     kunci: false,

@@ -11,9 +11,16 @@ const steps = [
 
 for (const [script, label] of steps) {
   console.log(`\n▶ ${label} (pnpm ${script})`);
-  const result = spawnSync("pnpm", ["run", "--silent", script], {
-    stdio: "inherit",
-  });
+  // Di Windows, peluncur pnpm adalah berkas .cmd. Prettier tetap memeriksa
+  // gaya kode, dengan akhir baris mengikuti hasil checkout Git (LF atau CRLF).
+  const tambahan = script === "lint" ? " --end-of-line auto" : "";
+  const result =
+    process.platform === "win32"
+      ? spawnSync(`pnpm run --silent ${script}${tambahan}`, {
+          stdio: "inherit",
+          shell: true,
+        })
+      : spawnSync("pnpm", ["run", "--silent", script], { stdio: "inherit" });
   if (result.status !== 0) {
     console.error(
       `\n✗ Verification failed at "${script}". Fix the errors above, then run \`pnpm verify\` again.`,

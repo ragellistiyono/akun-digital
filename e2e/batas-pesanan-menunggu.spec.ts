@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
 
-import { expect, test, type Page } from "@playwright/test";
+import {
+  expect,
+  test,
+  type Page,
+  konteksTanpaPengumuman,
+} from "./perlengkapan-toko";
 import { eq } from "drizzle-orm";
 
 // DATABASE_URL berasal dari .env.ci yang dimuat playwright.config.ts, jadi data ini masuk ke database
@@ -86,7 +91,7 @@ test("satu email hanya punya satu Pesanan menunggu: browser pembuatnya diarahkan
 
   // Langkah 3: di browser lain, checkout dengan Email A ditolak dengan pesan berisi jam kedaluwarsanya,
   // tanpa tautan ke Pesanan itu dan tanpa tombol batal.
-  const browserLain = await browser.newContext({ baseURL });
+  const browserLain = await konteksTanpaPengumuman(browser, { baseURL });
   try {
     const halamanLain = await browserLain.newPage();
     await checkout(halamanLain, premium, emailA);

@@ -724,7 +724,7 @@ describe("mengubah Format Item stok (PRD §4.1, UAT-D2)", () => {
     ]);
     // Halaman Pesanan, email kirim ulang, dan detail Pesanan di dasbor admin membaca Item stok Terkirim lewat
     // bacaItemStokTerkirim, dengan nama kolom yang dicatat saat Terkirim.
-    expect(await bacaItemStokTerkirim(selesai.id)).toEqual([
+    expect((await bacaItemStokTerkirim(selesai.id))?.[0].kolom).toEqual([
       { nama: "Email", nilai: ANDI[0] },
       { nama: "Password", nilai: ANDI[1] },
       { nama: "Profil", nilai: ANDI[2] },
@@ -816,7 +816,7 @@ describe("mengubah Format Item stok (PRD §4.1, UAT-D2)", () => {
       { status: "Terkirim", nama: FORMAT },
     ]);
     expect(
-      (await bacaItemStokTerkirim(selesai.id))?.map((k) => k.nama),
+      (await bacaItemStokTerkirim(selesai.id))?.[0].kolom.map((k) => k.nama),
     ).toEqual(FORMAT);
   });
 

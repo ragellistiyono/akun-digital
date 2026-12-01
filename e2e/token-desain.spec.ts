@@ -1,14 +1,14 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./perlengkapan-toko";
 
 // Nilai yang diharapkan dibaca langsung dari frontmatter docs/DESIGN.md (sumber nilai yang mengikat).
 function bacaWarnaDesain() {
   const desain = readFileSync(
     path.resolve(__dirname, "../docs/DESIGN.md"),
     "utf8",
-  );
+  ).replaceAll("\r\n", "\n");
   const blok = desain.match(
     /^colors:\n((?: {2}[\w-]+: "#[0-9A-Fa-f]{6}"\n)+)/m,
   );

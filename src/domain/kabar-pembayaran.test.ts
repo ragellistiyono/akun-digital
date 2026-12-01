@@ -18,6 +18,8 @@ describe("hasilKabarPembayaran", () => {
     expect(
       hasilKabarPembayaran({
         ...input,
+        jumlah: 1,
+        jumlahDitahan: input.punyaItemStokDitahan ? 1 : 0,
         statusPesanan: status(input.statusPesanan),
       }),
     ).toEqual(output);

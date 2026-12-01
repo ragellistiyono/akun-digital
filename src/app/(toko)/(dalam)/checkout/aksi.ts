@@ -5,13 +5,22 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 
 import type { BayarSaldo } from "@/domain/bayar-saldo";
-import { nominalTagihanQris } from "@/domain/total-bayar";
+import {
+  JUMLAH_PESANAN_MINIMUM,
+  jumlahPesananSah,
+  periksaJumlahPesanan,
+} from "@/domain/jumlah-pesanan";
+import {
+  NOMINAL_QRIS_MAKSIMUM,
+  nominalTagihanQris,
+} from "@/domain/total-bayar";
 import { rupiah } from "@/lib/rupiah";
 import { bacaSesiMember } from "@/server/auth/sesi-member";
 import { bacaPengaturanToko } from "@/server/pengaturan-toko";
 import { nilaiVoucher } from "@/server/penilaian-voucher";
 import {
   bacaBayarSaldo,
+  bacaCheckout,
   buatPesanan,
   buatPesananGratis,
   buatPesananSaldo,
@@ -19,9 +28,12 @@ import {
 } from "@/server/pesanan";
 import { jamWibDibulatkanKeAtas } from "@/server/zona-waktu-toko";
 
+import { JumlahForm } from "./jumlah-form";
+
 export type KeadaanFormCheckout = {
   email: string;
   kodeVoucher: string;
+  stokVarian?: number;
   galat?: { email?: string; kodeVoucher?: string; checkout?: string };
   /**
    * Voucher ditolak karena khusus Member, sehingga pesan penolakannya diberi tautan Masuk (PRD §8.7 ▶ Keputusan
@@ -58,6 +70,17 @@ const PESAN_MEMBER_NONAKTIF =
 
 const PESAN_STOK_HABIS =
   "Stok Varian ini sudah habis, jadi Pesanan tidak dibuat. Pilih Varian lain, atau Produk lain di Beranda.";
+
+const PESAN_JUMLAH_TIDAK_SAH =
+  "Jumlah tidak sah. Isi jumlah Item stok dengan bilangan bulat minimal 1.";
+
+const pesanStokKurang = (stokVarian: number) =>
+  `Stok Varian tersisa ${stokVarian} Item stok. Kurangi jumlah atau pilih Varian lain.`;
+
+const bacaJumlahForm = (formData: FormData) =>
+  JumlahForm.safeParse(
+    formData.get("jumlah") ?? String(JUMLAH_PESANAN_MINIMUM),
+  );
 
 const PESAN_QRIS_GAGAL =
   "QRIS gagal dibuat, jadi Pesanan belum dibuat. Tekan Bayar dengan QRIS untuk mencoba lagi.";
@@ -188,6 +211,10 @@ export async function aksiCheckout(
     return { ...isian, galat: { checkout: PESAN_TIDAK_DIJUAL } };
   }
 
+  const jumlah = bacaJumlahForm(formData);
+  if (!jumlah.success)
+    return { ...isian, galat: { checkout: PESAN_JUMLAH_TIDAK_SAH } };
+
   const metode = MetodeDipilih.parse(formData.get("metode"));
   if (metode === "Saldo" && !sesiMember) {
     return { ...isian, galat: { checkout: PESAN_SALDO_TANPA_MEMBER } };
@@ -197,12 +224,14 @@ export async function aksiCheckout(
     metode === "Saldo" && sesiMember
       ? await buatPesananSaldo({
           varianId: varianId.data,
+          jumlah: jumlah.data,
           idMember: sesiMember.user.id,
           tautanDiBrowser: tautanBrowserIni,
           kodeVoucher,
         })
       : await buatPesanan({
           varianId: varianId.data,
+          jumlah: jumlah.data,
           email: masukanEmail.data,
           tautanDiBrowser: tautanBrowserIni,
           kodeVoucher,
@@ -231,8 +260,18 @@ export async function aksiCheckout(
       nomorWhatsapp,
     };
   }
+  if (hasil.hasil === "jumlah-tidak-sah") {
+    return { ...isian, galat: { checkout: PESAN_JUMLAH_TIDAK_SAH } };
+  }
   if (hasil.hasil === "stok-habis") {
-    return { ...isian, galat: { checkout: PESAN_STOK_HABIS } };
+    return { ...isian, stokVarian: 0, galat: { checkout: PESAN_STOK_HABIS } };
+  }
+  if (hasil.hasil === "stok-kurang") {
+    return {
+      ...isian,
+      stokVarian: hasil.stokVarian,
+      galat: { checkout: pesanStokKurang(hasil.stokVarian) },
+    };
   }
   if (hasil.hasil === "voucher-ditolak") {
     return {
@@ -243,6 +282,14 @@ export async function aksiCheckout(
   }
   if (hasil.hasil === "qris-gagal") {
     return { ...isian, galat: { checkout: PESAN_QRIS_GAGAL } };
+  }
+  if (hasil.hasil === "qris-melebihi-batas") {
+    return {
+      ...isian,
+      galat: {
+        checkout: `QRIS hanya bisa dibuat hingga ${rupiah(NOMINAL_QRIS_MAKSIMUM)} sebelum Kode unik. Kurangi jumlah atau bayar dengan Saldo.`,
+      },
+    };
   }
   if (hasil.hasil === "pesanan-menunggu-di-browser-lain") {
     return {
@@ -257,7 +304,12 @@ export async function aksiCheckout(
 }
 
 /** Keadaan form Checkout Produk gratis: pesan penolakan "Ambil gratis", bila ada. */
-export type KeadaanFormAmbilGratis = { galat?: string };
+export type KeadaanFormAmbilGratis = {
+  galat?: string;
+  stokVarian?: number;
+  sisaJatah?: number;
+  resetBerikutnya?: string;
+};
 
 /**
  * "Ambil gratis" di Checkout Produk gratis (PRD §16.3): membuat Pesanan gratis untuk Member yang sedang login, yang
@@ -282,8 +334,12 @@ export async function aksiAmbilGratis(
   const varianId = z.uuid().safeParse(formData.get("varianId"));
   if (!varianId.success) return { galat: PESAN_TIDAK_DIJUAL };
 
+  const jumlah = bacaJumlahForm(formData);
+  if (!jumlah.success) return { galat: PESAN_JUMLAH_TIDAK_SAH };
+
   const hasil = await buatPesananGratis({
     varianId: varianId.data,
+    jumlah: jumlah.data,
     idMember: sesiMember?.user.id ?? null,
     tautanDiBrowser: tautanBrowserIni,
   });
@@ -295,8 +351,23 @@ export async function aksiAmbilGratis(
   if (hasil.hasil === "pesanan-menunggu-di-browser-lain") {
     return { galat: pesanPesananMenunggu(hasil.kedaluwarsaPada) };
   }
-  if (hasil.hasil === "stok-habis") return { galat: PESAN_STOK_HABIS };
-  if (hasil.hasil === "jatah-habis") return { galat: hasil.pesan };
+  if (hasil.hasil === "jumlah-tidak-sah")
+    return { galat: PESAN_JUMLAH_TIDAK_SAH };
+  if (hasil.hasil === "stok-habis")
+    return { galat: PESAN_STOK_HABIS, stokVarian: 0 };
+  if (hasil.hasil === "stok-kurang") {
+    return {
+      galat: pesanStokKurang(hasil.stokVarian),
+      stokVarian: hasil.stokVarian,
+    };
+  }
+  if (hasil.hasil === "jatah-habis" || hasil.hasil === "jatah-kurang") {
+    return {
+      galat: hasil.pesan,
+      sisaJatah: hasil.sisaJatah,
+      resetBerikutnya: hasil.resetBerikutnya.toISOString(),
+    };
+  }
   if (hasil.hasil === "dibuat") {
     simpanTautanDiBrowser(tokoCookie, tautanBrowserIni, hasil.tautan);
   }
@@ -325,6 +396,7 @@ export type HasilPakaiVoucher =
 
 const MasukanPakaiVoucher = z.object({
   varianId: z.uuid(),
+  jumlah: z.number().refine(jumlahPesananSah).default(JUMLAH_PESANAN_MINIMUM),
   kode: z.string(),
   email: z.string(),
 });
@@ -347,6 +419,29 @@ export async function aksiPakaiVoucher(
   const isian = MasukanPakaiVoucher.safeParse(masukan);
   if (!isian.success) {
     return { diterima: false, pesan: PESAN_TIDAK_DIJUAL, khususMember: false };
+  }
+
+  const checkout = await bacaCheckout(isian.data.varianId, {
+    jumlah: isian.data.jumlah,
+  });
+  if (!checkout || checkout.gratis) {
+    return { diterima: false, pesan: PESAN_TIDAK_DIJUAL, khususMember: false };
+  }
+  const cekJumlah = periksaJumlahPesanan(
+    isian.data.jumlah,
+    checkout.stokVarian,
+  );
+  if (cekJumlah.hasil !== "boleh") {
+    return {
+      diterima: false,
+      pesan:
+        cekJumlah.hasil === "stok-kurang"
+          ? pesanStokKurang(cekJumlah.stokVarian)
+          : cekJumlah.hasil === "stok-habis"
+            ? PESAN_STOK_HABIS
+            : PESAN_JUMLAH_TIDAK_SAH,
+      khususMember: false,
+    };
   }
 
   const [hasil, sesiMember] = await Promise.all([

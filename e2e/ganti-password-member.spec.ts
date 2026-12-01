@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
 
-import { expect, test, type Page } from "@playwright/test";
+import {
+  expect,
+  test,
+  type Page,
+  konteksTanpaPengumuman,
+} from "./perlengkapan-toko";
 
 import { sisipkanMember } from "../src/server/uji-member";
 
@@ -97,8 +102,8 @@ test("setelah diganti, perangkat lain keluar, perangkat ini tetap masuk, dan han
   browser,
 }) => {
   const email = await memberBaru();
-  const ponsel = await (await browser.newContext()).newPage();
-  const laptop = await (await browser.newContext()).newPage();
+  const ponsel = await (await konteksTanpaPengumuman(browser)).newPage();
+  const laptop = await (await konteksTanpaPengumuman(browser)).newPage();
   await masukMember(ponsel, email, PASSWORD_LAMA);
   await expect(ponsel).toHaveURL("/riwayat");
   await masukMember(laptop, email, PASSWORD_LAMA);

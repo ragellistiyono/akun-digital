@@ -6,7 +6,7 @@ import {
   test,
   type APIRequestContext,
   type Page,
-} from "@playwright/test";
+} from "./perlengkapan-toko";
 import { eq } from "drizzle-orm";
 
 // DATABASE_URL dari .env.ci yang dimuat playwright.config.ts, jadi data ini masuk ke database app_test. Database
@@ -181,14 +181,14 @@ test("UAT-P1: Batas per Member kosong, 1000, dan 2.5 ditolak dengan pesan, 2 ter
   await kartu.click();
   await expect(page).toHaveURL(`/produk/${produkId}`);
   await expect(
-    page.getByText("Gratis khusus Member, maksimal 2 per Member"),
+    page.getByText("Gratis khusus Member, maksimal 2 per Member per hari"),
   ).toBeVisible();
   await expect(page.getByText("Gratis", { exact: true })).toBeVisible();
   await expect(page.locator("s")).toHaveText("Harga normal Rp 15.000");
   await expect(page.getByText(/Hemat/)).toHaveCount(0);
   await expect(page.getByText("Stok 5")).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "Beli · Gratis" }),
+    page.getByRole("button", { name: "Ambil gratis" }),
   ).toBeVisible();
 });
 
@@ -265,7 +265,7 @@ test("UAT-P4 langkah 4–5: setelah Admin melepas centang Produk gratis, Halaman
   await expect(page.getByText("Hemat 93%", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Beli · Rp 1.000" }).click();
 
-  await expect(page).toHaveURL(`/checkout?varianId=${varianId}`);
+  await expect(page).toHaveURL(`/checkout?varianId=${varianId}&jumlah=1`);
   await expect(page.getByText(AJAKAN_GRATIS)).toHaveCount(0);
   await expect(
     page
@@ -298,7 +298,7 @@ test("di lebar 360 px, kartu dan Halaman Produk gratis dengan nama panjang dan H
 
   await page.goto(`/produk/${produkId}`);
   await expect(
-    page.getByText("Gratis khusus Member, maksimal 999 per Member"),
+    page.getByText("Gratis khusus Member, maksimal 999 per Member per hari"),
   ).toBeVisible();
   expect(await bisaDigulirKeSamping(page)).toBe(false);
 });

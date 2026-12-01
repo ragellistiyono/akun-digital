@@ -15,7 +15,11 @@ import {
   riwayatStatusPesanan,
   varian,
 } from "./db/schema";
-import { bacaStokVarian } from "./item-stok";
+import {
+  bacaStokVarian,
+  kunciItemStokTersedia,
+  tetapkanItemStok,
+} from "./item-stok";
 import { jadwalkanEmailPesananSelesai } from "./pekerjaan-latar";
 import { bacaPengaturanBiayaTransaksi } from "./pengaturan-toko";
 import { qrispyAktif, type Qrispy, type StatusQris } from "./qrispy";
@@ -49,7 +53,7 @@ export type HasilProsesKabar =
  * - Pesanan dikenali dari qris_id, lalu barisnya dikunci, sehingga kabar yang sama yang datang
  *   bersamaan diproses satu per satu.
  * - Status baru dan perubahan Item stok ditentukan hasilKabarPembayaran. Kabar berulang untuk Pesanan
- *   yang sudah diproses tidak mengubah apa pun, jadi satu Pesanan hanya pernah mendapat satu Item stok.
+ *   yang sudah diproses tidak mengubah apa pun, jadi satu Pesanan hanya mendapat Item stok sesuai jumlahnya.
  * - Item stok yang dikirim menjadi Terkirim, mencatat Pesanan penerimanya, dan mencatat nama kolom
  *   Format Item stok yang berlaku saat itu (PRD §4.1).
  * - Item stok yang dilepas kembali Tersedia tanpa Pesanan, supaya bisa ditahan Pesanan lain.
@@ -72,6 +76,7 @@ export async function prosesKabarPembayaran(
         id: pesanan.id,
         status: pesanan.status,
         totalBayar: pesanan.totalBayar,
+        jumlah: pesanan.jumlah,
         varianId: pesanan.varianId,
         formatItemStok: produk.formatItemStok,
       })
@@ -87,7 +92,7 @@ export async function prosesKabarPembayaran(
       return { hasil: "qris-tidak-dikenal" };
     }
 
-    const [ditahan] = await tx
+    const ditahan = await tx
       .select({ id: itemStok.id })
       .from(itemStok)
       .where(
@@ -97,32 +102,23 @@ export async function prosesKabarPembayaran(
       statusPesanan: dibayar.status,
       totalBayar: dibayar.totalBayar,
       nominalDiterima,
-      punyaItemStokDitahan: ditahan !== undefined,
+      jumlahDitahan: ditahan.length,
+      jumlah: dibayar.jumlah,
     };
     let hasil = hasilKabarPembayaran({
       ...bahan,
       stokVarian: (await bacaStokVarian(dibayar.varianId, tx)).stokVarian,
     });
 
-    // Item stok yang dikirim ke Pesanan ini, bila ada.
-    let dikirim: string | undefined;
-    if (hasil.itemStok === "ditahan") dikirim = ditahan?.id;
+    let dikirim: string[] = [];
+    if (hasil.itemStok === "ditahan") dikirim = ditahan.map(({ id }) => id);
     if (hasil.itemStok === "baru") {
-      // Item stok yang sedang dikunci checkout lain dilewati. Bila semuanya sedang dikunci, Stok
-      // Varian yang bisa diambil Pesanan ini 0.
-      const [tersedia] = await tx
-        .select({ id: itemStok.id })
-        .from(itemStok)
-        .where(
-          and(
-            eq(itemStok.varianId, dibayar.varianId),
-            eq(itemStok.status, "Tersedia"),
-          ),
-        )
-        .limit(1)
-        .for("update", { skipLocked: true });
-      dikirim = tersedia?.id;
-      if (!tersedia) hasil = hasilKabarPembayaran({ ...bahan, stokVarian: 0 });
+      dikirim = await kunciItemStokTersedia(
+        tx,
+        dibayar.varianId,
+        dibayar.jumlah,
+      );
+      hasil = hasilKabarPembayaran({ ...bahan, stokVarian: dikirim.length });
     }
 
     if (hasil.statusBaru === dibayar.status) return { hasil: "tidak-berubah" };
@@ -135,21 +131,23 @@ export async function prosesKabarPembayaran(
       );
     }
 
-    if (dikirim !== undefined) {
-      await tx
-        .update(itemStok)
-        .set({
-          status: "Terkirim",
-          pesananId: dibayar.id,
-          formatSaatTerkirim: dibayar.formatItemStok,
-        })
-        .where(eq(itemStok.id, dikirim));
+    if (hasil.itemStok === "baru" || hasil.itemStok === "ditahan") {
+      await tetapkanItemStok(tx, dikirim, {
+        status: "Terkirim",
+        pesananId: dibayar.id,
+        formatSaatTerkirim: dibayar.formatItemStok,
+      });
     }
-    if (hasil.itemStok === "lepas" && ditahan) {
+    if (hasil.itemStok === "lepas") {
       await tx
         .update(itemStok)
         .set({ status: "Tersedia", pesananId: null })
-        .where(eq(itemStok.id, ditahan.id));
+        .where(
+          and(
+            eq(itemStok.pesananId, dibayar.id),
+            eq(itemStok.status, "Ditahan"),
+          ),
+        );
     }
     const biaya = biayaTransaksi({
       totalBayar: dibayar.totalBayar,

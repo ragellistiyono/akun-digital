@@ -20,6 +20,7 @@ import {
 
 import type { Metode } from "@/domain/bayar-saldo";
 import { labaKotor } from "@/domain/harga-modal";
+import { hargaPesanan } from "@/domain/jumlah-pesanan";
 import { kelompokPeriodeLaporan } from "@/domain/kelompok-periode-laporan";
 import { laba, pesananMenurutMetode, type SaringanMetode } from "@/domain/laba";
 import { pesananSelesaiDibayar } from "@/domain/pendapatan";
@@ -93,6 +94,7 @@ async function bahanLaporan(saringan: SaringanLaporan) {
         potonganVoucher: pesanan.potonganVoucher,
         kodeUnik: pesanan.kodeUnik,
         totalBayar: pesanan.totalBayar,
+        jumlah: pesanan.jumlah,
         hargaModal: pesanan.hargaModal,
         biayaTransaksi: pesanan.biayaTransaksi,
         produkId: produk.id,
@@ -144,7 +146,10 @@ async function bahanLaporan(saringan: SaringanLaporan) {
     rentang,
     metode,
     saringanProdukAtauKategori,
-    pesanan: dibayar,
+    pesanan: dibayar.map(({ jumlah, ...p }) => ({
+      ...p,
+      hargaModal: hargaPesanan(p.hargaModal, jumlah),
+    })),
     biayaOperasional: biaya,
     topUp: topUpDibayar,
   };
@@ -274,6 +279,7 @@ export async function tabelPesananLaporan(
       namaProduk: produk.nama,
       namaVarian: varian.nama,
       hargaJual: pesanan.hargaJual,
+      jumlahItemStok: pesanan.jumlah,
       hargaModal: pesanan.hargaModal,
       potonganVoucher: pesanan.potonganVoucher,
       kodeUnik: pesanan.kodeUnik,
@@ -289,7 +295,14 @@ export async function tabelPesananLaporan(
     .offset((halaman - 1) * UKURAN_HALAMAN);
 
   return {
-    pesanan: baris.map((p) => ({ ...p, labaKotor: labaKotor(p).labaKotor })),
+    pesanan: baris.map(({ jumlahItemStok, ...p }) => {
+      const hargaModal = hargaPesanan(p.hargaModal, jumlahItemStok);
+      return {
+        ...p,
+        hargaModal,
+        labaKotor: labaKotor({ hargaJual: p.hargaJual, hargaModal }).labaKotor,
+      };
+    }),
     jumlah,
     halaman,
     jumlahHalaman: Math.max(1, Math.ceil(jumlah / UKURAN_HALAMAN)),

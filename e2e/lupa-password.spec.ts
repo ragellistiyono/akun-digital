@@ -5,7 +5,8 @@ import {
   test,
   type APIRequestContext,
   type Page,
-} from "@playwright/test";
+  konteksTanpaPengumuman,
+} from "./perlengkapan-toko";
 import { eq, sql } from "drizzle-orm";
 
 import { db } from "../src/server/db";
@@ -108,7 +109,7 @@ test("tautan yang masih berlaku menyimpan password baru, sesi di browser lain be
   request,
 }) => {
   const email = await memberBaru();
-  const laptop = await (await browser.newContext()).newPage();
+  const laptop = await (await konteksTanpaPengumuman(browser)).newPage();
   await masukMember(laptop, email, PASSWORD_LAMA);
   await expect(laptop).toHaveURL("/riwayat");
 

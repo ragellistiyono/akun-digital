@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./perlengkapan-toko";
 
 const TAB_TOKO = ["Beranda", "Kategori", "Riwayat", "Akun"];
 const HALAMAN_TOKO = ["/", "/kategori", "/riwayat", "/akun"];

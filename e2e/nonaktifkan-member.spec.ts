@@ -1,7 +1,12 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 
-import { expect, test, type Page } from "@playwright/test";
+import {
+  expect,
+  test,
+  type Page,
+  konteksTanpaPengumuman,
+} from "./perlengkapan-toko";
 import { inArray } from "drizzle-orm";
 
 // DATABASE_URL dari .env.ci yang dimuat playwright.config.ts, jadi data ini masuk ke database app_test. Database
@@ -69,10 +74,14 @@ test("UAT-B3: Admin menonaktifkan Member, Member itu keluar, tidak bisa login ma
     varian: [{ nama: "1 Bulan", hargaJual: 50000, Tersedia: 2 }],
   });
   const ponsel = await (
-    await browser.newContext({ viewport: { width: 390, height: 800 } })
+    await konteksTanpaPengumuman(browser, {
+      viewport: { width: 390, height: 800 },
+    })
   ).newPage();
   const laptop = await (
-    await browser.newContext({ viewport: { width: 1440, height: 900 } })
+    await konteksTanpaPengumuman(browser, {
+      viewport: { width: 1440, height: 900 },
+    })
   ).newPage();
 
   // Langkah 1: di ponsel, Member itu login.

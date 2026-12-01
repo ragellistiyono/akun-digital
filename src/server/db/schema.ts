@@ -266,8 +266,8 @@ export const statusItemStok = pgEnum("status_item_stok", STATUS_ITEM_STOK);
 // stok lain; indeks unik per Varian menjaganya juga bila dua Admin mengisi Varian yang sama bersamaan.
 // Item stok tidak ada tanpa Variannya, jadi ikut terhapus bersama Varian.
 // Item stok Ditahan mencatat Pesanan yang menahannya di pesanan_id (PRD §5.3), dan Item stok Terkirim
-// mencatat Pesanan penerimanya. Satu Pesanan hanya pernah mendapat satu Item stok (PRD §5.7), jadi
-// pesanan_id unik; Item stok Tersedia tidak punya Pesanan. Item stok Terkirim juga mencatat nama kolom
+// mencatat satu Pesanan penerima. Satu Pesanan dapat menerima beberapa Item stok. Item stok Tersedia tidak
+// punya Pesanan. Item stok Terkirim juga mencatat nama kolom
 // Format Item stok saat dikirim, karena Item stok Terkirim tetap tampil dengan kolom lamanya (PRD §4.1).
 export const itemStok = pgTable(
   "item_stok",
@@ -292,7 +292,7 @@ export const itemStok = pgTable(
     // Item stok kembar dicari di seluruh toko lewat sidik jarinya (PRD §4.2 ▶ Keputusan 2026-11-22). Indeks ini
     // tidak unik, karena Item stok kembar yang tersimpan sebelum aturan itu tidak dihapus.
     index("item_stok_sidik_jari_idx").on(tabel.sidikJari),
-    uniqueIndex("item_stok_pesanan_id_unik").on(tabel.pesananId),
+    index("item_stok_pesanan_id_idx").on(tabel.pesananId),
   ],
 );
 
@@ -355,7 +355,7 @@ export const metode = pgEnum("metode", METODE);
 // Pesanan yang memakai Voucher mencatat rujukan ke Voucher itu beserta kodenya (PRD §8.8 ▶ Keputusan
 // 2026-11-17); keduanya null untuk Pesanan tanpa Voucher. Voucher yang pernah tercatat di Pesanan tidak bisa
 // dihapus (PRD §8.8), jadi rujukannya restrict.
-// Harga modal Varian juga dicatat saat checkout (PRD §14.1), dan null bila Varian itu belum punya Harga modal.
+// Harga modal per Item stok juga dicatat saat checkout (PRD §14.1), dan null bila Varian itu belum punya Harga modal.
 // Pesanan tanpa Harga modal ikut diisi saat Harga modal Varian-nya diisi untuk pertama kalinya (ubahVarian).
 // Biaya transaksi (PRD §14.3) dihitung dan dicatat saat kabar pembayaran diproses, dari Pengaturan toko saat
 // itu, dan null selama Pesanan belum dibayar. Pengaturan yang diubah sesudahnya tidak mengubahnya.
@@ -373,12 +373,13 @@ export const pesanan = pgTable(
     varianId: uuid("varian_id")
       .notNull()
       .references(() => varian.id, { onDelete: "restrict" }),
-    hargaJual: integer("harga_jual").notNull(),
+    jumlah: integer("jumlah").default(1).notNull(),
+    hargaJual: bigint("harga_jual", { mode: "number" }).notNull(),
     hargaModal: bigint("harga_modal", { mode: "number" }),
     biayaTransaksi: integer("biaya_transaksi"),
-    potonganVoucher: integer("potongan_voucher").notNull(),
+    potonganVoucher: bigint("potongan_voucher", { mode: "number" }).notNull(),
     kodeUnik: integer("kode_unik").notNull(),
-    totalBayar: integer("total_bayar").notNull(),
+    totalBayar: bigint("total_bayar", { mode: "number" }).notNull(),
     metode: metode("metode").default("QRIS").notNull(),
     qrisId: text("qris_id"),
     kedaluwarsaPada: instan("kedaluwarsa_pada"),
@@ -398,6 +399,7 @@ export const pesanan = pgTable(
     uniqueIndex("pesanan_qris_id_unik").on(tabel.qrisId),
     index("pesanan_varian_id_idx").on(tabel.varianId),
     index("pesanan_voucher_id_idx").on(tabel.voucherId),
+    check("pesanan_jumlah_positif", sql`${tabel.jumlah} >= 1`),
     check(
       "pesanan_voucher_dan_kode_bersama",
       sql`(${tabel.voucherId} is null) = (${tabel.kodeVoucher} is null)`,

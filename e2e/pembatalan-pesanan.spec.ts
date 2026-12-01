@@ -5,7 +5,8 @@ import {
   test,
   type APIRequestContext,
   type Page,
-} from "@playwright/test";
+  konteksTanpaPengumuman,
+} from "./perlengkapan-toko";
 import { asc, eq } from "drizzle-orm";
 
 // DATABASE_URL berasal dari .env.ci yang dimuat playwright.config.ts, jadi data ini masuk ke database
@@ -71,7 +72,7 @@ test("setelah Pembeli menekan Batalkan di Halaman bayar, Pesanan menjadi Dibatal
   ).toBeVisible();
 
   // Langkah 3: di browser lain, stoknya berkurang satu.
-  const browserLain = await browser.newContext();
+  const browserLain = await konteksTanpaPengumuman(browser);
   const halamanLain = await browserLain.newPage();
   await halamanLain.goto(`/produk/${produkId}`);
   await expect(stokSatuBulan(halamanLain)).toHaveText("Stok 9");
@@ -298,7 +299,7 @@ test("Tautan Pesanan Selesai yang sama di konteks browser lain tidak menampilkan
   // Bilah alamat berisi Tautan Pesanan itu saja, sama seperti Tautan Pesanan di email.
   await expect(page).toHaveURL(`${baseURL}/pesanan/${tautan}`);
 
-  const browserLain = await browser.newContext({ baseURL });
+  const browserLain = await konteksTanpaPengumuman(browser, { baseURL });
   try {
     const halamanLain = await browserLain.newPage();
     await halamanLain.goto(page.url());
@@ -363,7 +364,7 @@ test("Tautan Pesanan yang sudah Selesai sebelum Batalkan diproses tidak menampil
   ).toBeVisible();
   await expect(page).toHaveURL(`${baseURL}/pesanan/${tautan}`);
 
-  const browserLain = await browser.newContext({ baseURL });
+  const browserLain = await konteksTanpaPengumuman(browser, { baseURL });
   try {
     const halamanLain = await browserLain.newPage();
     await halamanLain.goto(page.url());

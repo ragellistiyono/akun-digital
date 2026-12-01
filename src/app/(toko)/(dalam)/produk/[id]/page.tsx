@@ -1,13 +1,16 @@
 import { ShieldCheck } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
+import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { z } from "zod";
 
+import { bacaSesiMember } from "@/server/auth/sesi-member";
 import type { HalamanProduk as IsiHalamanProduk } from "@/server/katalog";
 import { bacaHalamanProduk } from "@/server/katalog";
 import { bacaPengaturanToko } from "@/server/pengaturan-toko";
+import { bacaJatahHarianProduk } from "@/server/pesanan";
 
 import { alamatSaringanKategori } from "../../../_components/alamat-saringan-kategori";
 import { FormBeli } from "../../../_components/form-beli";
@@ -151,6 +154,16 @@ export default async function HalamanProduk({
     bacaPengaturanToko(),
   ]);
   if (!produk) notFound();
+  const sesi = produk.gratis ? await bacaSesiMember(await headers()) : null;
+  const jatah =
+    sesi && produk.batasPerMember !== null
+      ? await bacaJatahHarianProduk({
+          produkId: produk.id,
+          batasPerMember: produk.batasPerMember,
+          emailMember: sesi.user.email,
+        })
+      : null;
+
   // Varian ber-stok pertama sudah terpilih saat halaman dibuka.
   const terpilihAwal = produk.varian.find((v) => !v.habis)?.id ?? null;
 
@@ -171,12 +184,14 @@ export default async function HalamanProduk({
         </p>
 
         <FormBeli
-          varian={produk.varian.map(({ id, hargaJual, habis }) => ({
+          varian={produk.varian.map(({ id, hargaJual, stokVarian, habis }) => ({
             id,
             hargaJual,
+            stokVarian,
             habis,
           }))}
           gratis={produk.gratis}
+          jatah={jatah}
           terpilihAwal={terpilihAwal}
         >
           {produk.pilihanVarian ? (
@@ -212,34 +227,34 @@ export default async function HalamanProduk({
               />
             </>
           )}
-
-          <section aria-label="Deskripsi" className={`mt-6 ${PANEL}`}>
-            <p className={TEKS_PANJANG}>{produk.deskripsi}</p>
-          </section>
-          <section
-            aria-label="Ketentuan garansi"
-            className={`mt-4 flex flex-col items-start gap-4 ${PANEL}`}
-          >
-            <div className="flex min-w-0 items-start gap-3">
-              <span
-                aria-hidden="true"
-                className="grid size-10 shrink-0 place-items-center rounded-coret-bulat border-2 border-pensil"
-              >
-                <ShieldCheck
-                  aria-hidden="true"
-                  strokeWidth={2.5}
-                  className="size-6 text-st-selesai"
-                />
-              </span>
-              <p className={`min-w-0 ${TEKS_PANJANG}`}>
-                {produk.ketentuanGaransi}
-              </p>
-            </div>
-            <TombolWhatsApp nomor={nomorWhatsapp}>
-              Tanya lewat WhatsApp
-            </TombolWhatsApp>
-          </section>
         </FormBeli>
+
+        <section aria-label="Deskripsi" className={`mt-6 ${PANEL}`}>
+          <p className={TEKS_PANJANG}>{produk.deskripsi}</p>
+        </section>
+        <section
+          aria-label="Ketentuan garansi"
+          className={`mt-4 flex flex-col items-start gap-4 ${PANEL}`}
+        >
+          <div className="flex min-w-0 items-start gap-3">
+            <span
+              aria-hidden="true"
+              className="grid size-10 shrink-0 place-items-center rounded-coret-bulat border-2 border-pensil"
+            >
+              <ShieldCheck
+                aria-hidden="true"
+                strokeWidth={2.5}
+                className="size-6 text-st-selesai"
+              />
+            </span>
+            <p className={`min-w-0 ${TEKS_PANJANG}`}>
+              {produk.ketentuanGaransi}
+            </p>
+          </div>
+          <TombolWhatsApp nomor={nomorWhatsapp}>
+            Tanya lewat WhatsApp
+          </TombolWhatsApp>
+        </section>
       </div>
     </div>
   );

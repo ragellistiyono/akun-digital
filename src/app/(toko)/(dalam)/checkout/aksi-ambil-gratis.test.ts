@@ -76,6 +76,9 @@ const PESAN_TIDAK_GRATIS =
   "Produk ini tidak gratis lagi, jadi Pesanan tidak dibuat. Buka lagi Halaman Produk untuk melihat harganya.";
 const PESAN_TANPA_MEMBER =
   "Produk gratis hanya untuk Member yang sedang login. Masuk dulu.";
+const PESAN_JATAH_HABIS =
+  "Batas pengambilan akun gratis hari ini sudah habis (expired). Silakan tunggu reset berikutnya pada jam 07:00 WIB.";
+
 const PESAN_STOK_HABIS =
   "Stok Varian ini sudah habis, jadi Pesanan tidak dibuat. Pilih Varian lain, atau Produk lain di Beranda.";
 
@@ -218,7 +221,7 @@ describe("Ambil gratis (PRD §16.3, §16.5)", () => {
   });
 
   // UAT-P3 langkah 2 dan 3.
-  it('pengambilan ketiga dengan Batas per Member 2 ditolak dengan "Anda sudah mengambil 2 dari batas 2 untuk Produk ini.", tanpa Pesanan baru', async () => {
+  it("pengambilan ketiga dengan Batas per Member 2 ditolak dengan pesan jatah harian habis, tanpa Pesanan baru", async () => {
     const { varianId } = await akunUjiGratis();
     const email = await memberLogin();
     await ambilGratis(varianId);
@@ -227,7 +230,9 @@ describe("Ambil gratis (PRD §16.3, §16.5)", () => {
     const { keadaan } = await ambilGratis(varianId);
 
     expect(keadaan).toEqual({
-      galat: "Anda sudah mengambil 2 dari batas 2 untuk Produk ini.",
+      galat: PESAN_JATAH_HABIS,
+      sisaJatah: 0,
+      resetBerikutnya: expect.any(String),
     });
     expect(await pesananGratis(email)).toHaveLength(2);
   });
@@ -329,11 +334,13 @@ describe("urutan pemeriksaan Ambil gratis (PRD §16.3)", () => {
       status: "Selesai",
       email,
       metode: "Gratis",
+      waktuBayar: new Date(),
       rincian: { hargaJual: 0, potonganVoucher: 0, kodeUnik: 0, totalBayar: 0 },
     });
 
     expect((await ambilGratis(varianId)).keadaan).toEqual({
       galat: PESAN_STOK_HABIS,
+      stokVarian: 0,
     });
     expect(await pesananGratis(email)).toHaveLength(1);
   });
@@ -346,14 +353,37 @@ describe("urutan pemeriksaan Ambil gratis (PRD §16.3)", () => {
       status: "Selesai",
       email: email.toUpperCase(),
       metode: "Gratis",
+      waktuBayar: new Date(),
       rincian: { hargaJual: 0, potonganVoucher: 0, kodeUnik: 0, totalBayar: 0 },
     });
 
     expect((await ambilGratis(varianId)).keadaan).toEqual({
-      galat: "Anda sudah mengambil 1 dari batas 1 untuk Produk ini.",
+      galat: PESAN_JATAH_HABIS,
+      sisaJatah: 0,
+      resetBerikutnya: expect.any(String),
     });
     expect(await pesananGratis(email)).toHaveLength(0);
   });
+});
+
+it("permintaan manual ditolak bila jumlah tidak sah atau melebihi Sisa jatah", async () => {
+  const { varianId } = await akunUjiGratis({ batasPerMember: 2 });
+  const email = await memberLogin();
+  const data = formulir(varianId);
+  for (const salah of ["0", "-1", "1.5", "2e0"]) {
+    data.set("jumlah", salah);
+    expect(await aksiAmbilGratis({}, data)).toEqual({
+      galat:
+        "Jumlah tidak sah. Isi jumlah Item stok dengan bilangan bulat minimal 1.",
+    });
+  }
+  data.set("jumlah", "3");
+  expect(await aksiAmbilGratis({}, data)).toMatchObject({
+    sisaJatah: 2,
+    galat:
+      "Sisa jatah hari ini 2 Item stok. Kurangi jumlah atau coba kembali setelah reset pukul 07:00 WIB.",
+  });
+  expect(await pesananGratis(email)).toHaveLength(0);
 });
 
 describe("Ambil gratis bersamaan (PRD §16.3)", () => {
@@ -369,7 +399,11 @@ describe("Ambil gratis bersamaan (PRD §16.3)", () => {
     expect(await pesananGratis(email)).toHaveLength(1);
     expect(hasil.filter((h) => h.alamat !== null)).toHaveLength(1);
     expect(hasil.map((h) => h.keadaan).filter(Boolean)).toEqual([
-      { galat: "Anda sudah mengambil 1 dari batas 1 untuk Produk ini." },
+      {
+        galat: PESAN_JATAH_HABIS,
+        sisaJatah: 0,
+        resetBerikutnya: expect.any(String),
+      },
     ]);
   });
 
@@ -383,6 +417,7 @@ describe("Ambil gratis bersamaan (PRD §16.3)", () => {
     try {
       expect((await ambilGratis(varianId)).keadaan).toEqual({
         galat: PESAN_STOK_HABIS,
+        stokVarian: 0,
       });
     } finally {
       lain.lanjutkan();

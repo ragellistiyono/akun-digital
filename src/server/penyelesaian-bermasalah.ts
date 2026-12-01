@@ -1,7 +1,7 @@
 // Admin menyelesaikan Pesanan Bermasalah (PRD §5.7, §5.9). Akibat setiap cara penyelesaian ditentukan
 // hasilPenyelesaianBermasalah di src/domain/penyelesaian-bermasalah.ts; perpindahan status yang boleh ada di
 // src/domain/status-pesanan.ts.
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 
 import {
   hasilPenyelesaianBermasalah,
@@ -10,14 +10,8 @@ import {
 import type { StatusPesanan } from "@/domain/status-pesanan";
 
 import { db } from "./db";
-import {
-  itemStok,
-  pesanan,
-  produk,
-  riwayatStatusPesanan,
-  varian,
-} from "./db/schema";
-import { bacaStokVarian } from "./item-stok";
+import { pesanan, produk, riwayatStatusPesanan, varian } from "./db/schema";
+import { kunciItemStokTersedia, tetapkanItemStok } from "./item-stok";
 import { jadwalkanEmailPesananSelesai } from "./pekerjaan-latar";
 
 /** Pelaku perubahan status oleh Admin di Riwayat status Pesanan. Semua Admin punya hak yang sama (PRD §2.1). */
@@ -27,7 +21,8 @@ type HasilSelesaikanBermasalah =
   | { hasil: "diselesaikan" }
   | { hasil: "tidak-ada" }
   | { hasil: "tidak-tersedia"; status: StatusPesanan }
-  | { hasil: "stok-habis" };
+  | { hasil: "stok-habis" }
+  | { hasil: "stok-kurang"; stokVarian: number; jumlah: number };
 
 /**
  * Admin menyelesaikan Pesanan itu dengan Kirim Item stok atau Tandai Dana Dikembalikan (PRD §5.9), dalam
@@ -35,8 +30,8 @@ type HasilSelesaikanBermasalah =
  *
  * - Baris Pesanan dikunci lebih dulu, seperti di prosesKabarPembayaran, sehingga klik ganda, dua Admin yang
  *   menekan bersamaan, dan kabar pembayaran yang datang bersamaan diproses satu per satu. Permintaan yang
- *   datang sesudahnya melihat status barunya, jadi satu Pesanan hanya pernah mendapat satu Item stok.
- * - Kirim Item stok mengambil satu Item stok Tersedia dari Varian Pesanan itu. Item stok yang sedang dikunci
+ *   datang sesudahnya melihat status barunya, jadi satu Pesanan tidak pernah menerima Item stok dua kali.
+ * - Kirim Item stok mengambil seluruh jumlah dari Item stok Tersedia Varian Pesanan itu. Item stok yang sedang dikunci
  *   transaksi lain, misalnya checkout yang menahannya, dilewati; bila semuanya sedang dikunci, Stok Varian
  *   yang bisa diambil Pesanan ini 0. Item stok itu menjadi Terkirim, mencatat Pesanan penerimanya, dan
  *   mencatat nama kolom Format Item stok yang berlaku saat itu (PRD §4.1).
@@ -56,6 +51,7 @@ export async function selesaikanPesananBermasalah(
       .select({
         status: pesanan.status,
         varianId: pesanan.varianId,
+        jumlah: pesanan.jumlah,
         formatItemStok: produk.formatItemStok,
       })
       .from(pesanan)
@@ -65,55 +61,36 @@ export async function selesaikanPesananBermasalah(
       .for("update", { of: pesanan });
     if (!terkunci) return { hasil: "tidak-ada" };
 
-    let hasil;
-    // Item stok yang dikirim ke Pesanan ini, bila ada.
-    let dikirim: string | undefined;
-    if (cara === "kirim-item-stok") {
-      const bahan = { statusPesanan: terkunci.status, cara };
-      hasil = hasilPenyelesaianBermasalah({
-        ...bahan,
-        stokVarian: (await bacaStokVarian(terkunci.varianId, tx)).stokVarian,
-      });
-      if (hasil.hasil === "diselesaikan" && hasil.kirimItemStok) {
-        const [tersedia] = await tx
-          .select({ id: itemStok.id })
-          .from(itemStok)
-          .where(
-            and(
-              eq(itemStok.varianId, terkunci.varianId),
-              eq(itemStok.status, "Tersedia"),
-            ),
-          )
-          .limit(1)
-          .for("update", { skipLocked: true });
-        dikirim = tersedia?.id;
-        if (!tersedia) {
-          hasil = hasilPenyelesaianBermasalah({ ...bahan, stokVarian: 0 });
-        }
-      }
-    } else {
-      hasil = hasilPenyelesaianBermasalah({
-        statusPesanan: terkunci.status,
-        cara,
-      });
+    let dikirim: string[] = [];
+    if (cara === "kirim-item-stok" && terkunci.status === "Bermasalah") {
+      dikirim = await kunciItemStokTersedia(
+        tx,
+        terkunci.varianId,
+        terkunci.jumlah,
+      );
     }
+    const hasil = hasilPenyelesaianBermasalah({
+      statusPesanan: terkunci.status,
+      ...(cara === "kirim-item-stok"
+        ? { cara, stokVarian: dikirim.length, jumlah: terkunci.jumlah }
+        : { cara }),
+    });
 
     switch (hasil.hasil) {
       case "tidak-tersedia":
         return { hasil: "tidak-tersedia", status: terkunci.status };
       case "stok-habis":
         return { hasil: "stok-habis" };
+      case "stok-kurang":
+        return { ...hasil, jumlah: terkunci.jumlah };
     }
 
-    if (dikirim !== undefined) {
-      await tx
-        .update(itemStok)
-        .set({
-          status: "Terkirim",
-          pesananId,
-          formatSaatTerkirim: terkunci.formatItemStok,
-        })
-        .where(eq(itemStok.id, dikirim));
+    if (hasil.kirimItemStok) {
+      await tetapkanItemStok(tx, dikirim, {
+        status: "Terkirim",
+        pesananId,
+        formatSaatTerkirim: terkunci.formatItemStok,
+      });
     }
     await tx
       .update(pesanan)

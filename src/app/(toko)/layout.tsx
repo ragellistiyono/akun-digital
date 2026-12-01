@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { BilahAtas } from "./_components/bilah-atas";
 import { FooterToko } from "./_components/footer-toko";
 import { NavigasiBawah } from "./_components/navigasi-toko";
+import { PengumumanTelegram } from "./_components/pengumuman-telegram";
 
 // Kerangka toko: bilah atas, pemandangan di bawahnya beserta isi halaman, footer, dan navigasi bawah di
 // ponsel. Beranda memasang pita pemandangan sendiri; halaman dalam memakai strip tepi dari
@@ -16,6 +17,7 @@ export default function TokoLayout({ children }: { children: ReactNode }) {
       {children}
       <NavigasiBawah />
       <FooterToko />
+      <PengumumanTelegram />
     </>
   );
 }

@@ -30,12 +30,14 @@ export function AjakanProdukGratis({
   varianId,
   namaProduk,
   namaVarian,
+  jumlah,
 }: {
   varianId: string;
   namaProduk: string;
   namaVarian: string;
+  jumlah: number;
 }) {
-  const alamatCheckout = `/checkout?${new URLSearchParams({ varianId })}`;
+  const alamatCheckout = `/checkout?${new URLSearchParams({ varianId, ...(jumlah > 1 && { jumlah: String(jumlah) }) })}`;
   const alamatMasuk = `/masuk?${new URLSearchParams({ [PARAMETER_ALAMAT_KEMBALI]: alamatCheckout })}`;
   const alamatDaftar = denganTujuan("/daftar", alamatCheckout);
 

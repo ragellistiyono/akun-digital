@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./perlengkapan-toko";
 import { eq } from "drizzle-orm";
 
 // DATABASE_URL dari .env.ci yang dimuat playwright.config.ts, jadi data ini masuk ke database app_test. Database
@@ -140,14 +140,16 @@ test("UAT-P3 dan UAT-P5: Member mengambil Akun Uji Gratis dua kali tanpa QRIS, k
   await expect(page).toHaveURL(/\/pesanan\/[A-Za-z0-9_-]{43}$/);
   await expect(page.getByRole("button", { name: "Salin semua" })).toBeVisible();
 
-  // Langkah 3: tombol "Ambil gratis" diganti pesan jatah habis.
+  // Langkah 3: tombol "Ambil gratis" nonaktif dan pesan jatah habis tampil.
   await page.goto(`/checkout?varianId=${varianId}`);
   await expect(
-    page.getByText("Anda sudah mengambil 2 dari batas 2 untuk Produk ini."),
+    page.getByText(
+      "Batas pengambilan akun gratis hari ini sudah habis (expired). Silakan tunggu reset berikutnya pada jam 07:00 WIB.",
+    ),
   ).toBeVisible();
-  await expect(page.getByRole("button", { name: "Ambil gratis" })).toHaveCount(
-    0,
-  );
+  await expect(
+    page.getByRole("button", { name: "Ambil gratis" }),
+  ).toBeDisabled();
 
   // Kedua Pesanan tampil di Riwayat Pesanan Member, dengan Total bayar Rp 0.
   const semuaPesanan = await db
