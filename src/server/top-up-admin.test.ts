@@ -7,8 +7,8 @@ import { db, koneksi } from "./db";
 import { riwayatSaldo, riwayatStatusTopUp, topUp, user } from "./db/schema";
 import { prosesKabarPembayaranTopUp } from "./kabar-pembayaran-top-up";
 import { bacaPengaturanToko, simpanPengaturanToko } from "./pengaturan-toko";
-import type { Qrispy } from "./qrispy";
-import { qrispyTiruan } from "./qrispy-tiruan";
+import type { PembayaranQris } from "./pembayaran-qris";
+import { sayaBayarTiruan } from "./sayabayar-tiruan";
 import { buatTopUp } from "./top-up";
 import {
   bacaDetailTopUp,
@@ -19,7 +19,7 @@ import { sisipkanMember } from "./uji-member";
 import { kunciPengaturanToko } from "./uji-pengaturan-toko";
 
 // Test integrasi menu Top up di dasbor admin dan penyelesaian Top up Bermasalah (T79, PRD §15.4, §15.9, UAT-O4,
-// UAT-O5) dengan database app_test dan Qrispy tiruan dari .env.ci, yang dipakai bersama test lain. Setiap test memakai
+// UAT-O5) dengan database app_test dan Saya Bayar tiruan dari .env.ci, yang dipakai bersama test lain. Setiap test memakai
 // Member dengan email unik. Top up Bermasalah memakai angka Top up Bermasalah seed di issue T79 dan docs/UAT.md
 // Persiapan M5 [CONTOH]: Nominal top up Rp 50.000, Kode unik Rp 123, Total bayar Rp 50.123, nominal diterima
 // Rp 50.000. Pengaturan Biaya transaksi dikunci dan diisi nilai awal PRD §14.3 (0,7% dan Rp 100.000), jadi Biaya
@@ -41,16 +41,16 @@ afterAll(async () => {
 
 const WAKTU_BAYAR = new Date("2026-11-21T10:05:00+07:00");
 
-/** Qrispy tiruan yang menerbitkan QRIS dengan Kode unik itu. */
-function qrispyKodeUnik(kodeUnik: number) {
+/** Saya Bayar tiruan yang menerbitkan QRIS dengan Kode unik itu. */
+function qrisKodeUnik(kodeUnik: number) {
   return {
-    ...qrispyTiruan,
+    ...sayaBayarTiruan,
     buatQris: async (masukan) => ({
-      ...(await qrispyTiruan.buatQris(masukan)),
+      ...(await sayaBayarTiruan.buatQris(masukan)),
       amount: masukan.amount + kodeUnik,
       uniqueId: kodeUnik,
     }),
-  } satisfies Qrispy;
+  } satisfies PembayaranQris;
 }
 
 /** Member baru dengan email unik berawalan itu, beserta id-nya. */
@@ -75,7 +75,7 @@ async function topUpMenunggu(
 ) {
   const hasil = await buatTopUp(
     { idMember, nominal: String(nominalTopUp) },
-    { qrispy: qrispyKodeUnik(kodeUnik), sekarang: dibuat },
+    { pembayaranQris: qrisKodeUnik(kodeUnik), sekarang: dibuat },
   );
   if (hasil.hasil !== "dibuat") throw new Error(`Top up gagal: ${hasil.hasil}`);
   const [baris] = await db
@@ -153,7 +153,7 @@ describe("selesaikanTopUpBermasalah", () => {
       ],
       riwayatStatus: [
         { status: "Menunggu Pembayaran", pelaku: "Member" },
-        { status: "Bermasalah", pelaku: "Qrispy" },
+        { status: "Bermasalah", pelaku: "Saya Bayar" },
         { status: "Berhasil", pelaku: "Admin" },
       ],
     });
@@ -176,7 +176,7 @@ describe("selesaikanTopUpBermasalah", () => {
       saldoTercatat: [],
       riwayatStatus: [
         { status: "Menunggu Pembayaran", pelaku: "Member" },
-        { status: "Bermasalah", pelaku: "Qrispy" },
+        { status: "Bermasalah", pelaku: "Saya Bayar" },
         { status: "Dana Dikembalikan", pelaku: "Admin" },
       ],
     });
@@ -307,7 +307,7 @@ describe("bacaDetailTopUp", () => {
           status: "Menunggu Pembayaran",
           pelaku: "Member",
         },
-        { waktu: expect.any(Date), status: "Bermasalah", pelaku: "Qrispy" },
+        { waktu: expect.any(Date), status: "Bermasalah", pelaku: "Saya Bayar" },
       ],
     });
   });

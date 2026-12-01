@@ -328,7 +328,7 @@ export default async function HalamanTautanPesanan({
     .literal(TANDA_SUDAH_DIBAYAR.nilai)
     .safeParse((await searchParams)[TANDA_SUDAH_DIBAYAR.nama]).success;
 
-  // Jalur cek status (ADR-0004): kabar pembayaran dari Qrispy diproses sebelum Pesanan dibaca.
+  // Jalur cek status (ADR-0004): kabar pembayaran dari Saya Bayar diproses sebelum Pesanan dibaca.
   await cekStatusPembayaran(tautan.data);
   const pesanan = await bacaPesananLewatTautan(tautan.data);
   if (!pesanan) notFound();

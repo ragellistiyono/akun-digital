@@ -6,8 +6,8 @@ import { expect, test } from "./perlengkapan-toko";
 import { eq } from "drizzle-orm";
 
 // DATABASE_URL berasal dari .env.ci yang dimuat playwright.config.ts, jadi data dan pekerjaan latar ini
-// masuk ke database app_test. Server e2e menjalankan pekerja pg-boss (src/instrumentation.ts) dengan Qrispy
-// tiruan dan email tiruan dari .env.ci (QRISPY_MODE=tiruan, EMAIL_MODE=tiruan). Email tiruan disimpan di
+// masuk ke database app_test. Server e2e menjalankan pekerja pg-boss (src/instrumentation.ts) dengan Saya Bayar
+// tiruan dan email tiruan dari .env.ci (SAYABAYAR_MODE=tiruan, EMAIL_MODE=tiruan). Email tiruan disimpan di
 // memori proses server, jadi isi email diuji di src/server/email-pesanan-selesai.test.ts; di sini yang
 // diuji adalah pekerja server yang benar-benar mengirimnya.
 import { db } from "../src/server/db";
@@ -27,7 +27,7 @@ test.use({ viewport: { width: 390, height: 800 } });
 // Issue T23 dan PRD §6.3: begitu Pesanan menjadi Selesai, pekerja latar di server mengirim email "Pesanan
 // selesai" tepat satu kali, di luar transaksi pembayaran. Pesanan Menunggu Pembayaran disiapkan langsung
 // di database, supaya cek status pertama terjadi saat halamannya dibuka setelah pembayaran dipicu.
-test('setelah pembayaran lewat Qrispy tiruan, pekerja latar server mengirim tepat satu email "Pesanan selesai" tanpa tanda "Email gagal"', async ({
+test('setelah pembayaran lewat Saya Bayar tiruan, pekerja latar server mengirim tepat satu email "Pesanan selesai" tanpa tanda "Email gagal"', async ({
   page,
   request,
 }) => {
@@ -50,7 +50,7 @@ test('setelah pembayaran lewat Qrispy tiruan, pekerja latar server mengirim tepa
     .select({ qrisId: pesanan.qrisId })
     .from(pesanan)
     .where(eq(pesanan.id, dipesan.id));
-  const respons = await request.post("/api/qrispy-tiruan/bayar", {
+  const respons = await request.post("/api/sayabayar-tiruan/bayar", {
     data: { qrisId, amount: 45123 },
   });
   expect(respons.status()).toBe(200);

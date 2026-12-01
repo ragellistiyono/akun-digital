@@ -16,6 +16,12 @@ import {
 } from "@/domain/total-bayar";
 import { rupiah } from "@/lib/rupiah";
 import { bacaSesiMember } from "@/server/auth/sesi-member";
+import {
+  BATAS_TAUTAN_DI_COOKIE,
+  COOKIE_TAUTAN_PESANAN,
+  PEMISAH_TAUTAN,
+  tautanDiBrowser,
+} from "@/server/cookie-tautan-pesanan";
 import { bacaPengaturanToko } from "@/server/pengaturan-toko";
 import { nilaiVoucher } from "@/server/penilaian-voucher";
 import {
@@ -24,7 +30,6 @@ import {
   buatPesanan,
   buatPesananGratis,
   buatPesananSaldo,
-  TautanPesanan,
 } from "@/server/pesanan";
 import { jamWibDibulatkanKeAtas } from "@/server/zona-waktu-toko";
 
@@ -120,28 +125,10 @@ const pesanPesananMenunggu = (kedaluwarsaPada: Date) =>
   `Email ini masih punya Pesanan yang menunggu pembayaran sampai pukul ${jamWibDibulatkanKeAtas(kedaluwarsaPada)} WIB. Lanjutkan dari perangkat tempat Anda memesan, atau checkout lagi setelah waktu itu.`;
 
 /**
- * Cookie httpOnly berisi Tautan Pesanan yang dibuat di browser ini, dipisah titik, dengan yang terbaru di
- * akhir. Dengan cookie ini, checkout lagi dari browser yang sama diarahkan ke Pesanan yang masih menunggu
- * (PRD §5.4 ▶ Keputusan 2026-11-11).
- */
-const COOKIE_TAUTAN_PESANAN = "tautan-pesanan";
-const PEMISAH_TAUTAN = ".";
-
-/** Tautan Pesanan terbaru yang disimpan cookie itu. Yang lebih lama dibuang. */
-const BATAS_TAUTAN_DI_COOKIE = 20;
-
-/**
  * Cookie itu bertahan satu jam sejak Pesanan terakhir di browser ini, empat kali masa berlaku QRIS 15 menit
  * (PRD §5.8), supaya Tautan Pesanan tidak tersimpan di browser lebih lama dari yang dibutuhkan.
  */
 const UMUR_COOKIE_DETIK = 60 * 60;
-
-/** Tautan Pesanan yang sah di cookie browser. Isi cookie yang tidak berbentuk Tautan Pesanan diabaikan. */
-function tautanDiBrowser(isiCookie: string | undefined) {
-  return (isiCookie ?? "")
-    .split(PEMISAH_TAUTAN)
-    .filter((tautan) => TautanPesanan.safeParse(tautan).success);
-}
 
 type TokoCookie = Awaited<ReturnType<typeof cookies>>;
 
@@ -233,6 +220,7 @@ export async function aksiCheckout(
           varianId: varianId.data,
           jumlah: jumlah.data,
           email: masukanEmail.data,
+          namaPembeli: sesiMember?.user.name,
           tautanDiBrowser: tautanBrowserIni,
           kodeVoucher,
           member: sesiMember !== null,

@@ -4,8 +4,8 @@ import { expect, test } from "./perlengkapan-toko";
 import { eq } from "drizzle-orm";
 
 // DATABASE_URL berasal dari .env.ci yang dimuat playwright.config.ts, jadi data ini masuk ke database
-// app_test. Server e2e memakai Qrispy tiruan dari .env.ci (QRISPY_MODE=tiruan), yang pemicu bayarnya
-// ada di POST /api/qrispy-tiruan/bayar.
+// app_test. Server e2e memakai Saya Bayar tiruan dari .env.ci (SAYABAYAR_MODE=tiruan), yang pemicu bayarnya
+// ada di POST /api/sayabayar-tiruan/bayar.
 import { nomorPesanan } from "../src/domain/nomor-pesanan";
 import { db } from "../src/server/db";
 import { itemStok, pesanan, varian } from "../src/server/db/schema";
@@ -20,9 +20,9 @@ const emailUnik = () => `budi-${randomUUID()}@example.test`;
 
 test.use({ viewport: { width: 390, height: 800 } });
 
-// ADR-0004 dan issue T16: cek status ke Qrispy dipicu saat halaman di Tautan Pesanan dimuat, dan pil
+// ADR-0004 dan issue T16: cek status ke Saya Bayar dipicu saat halaman di Tautan Pesanan dimuat, dan pil
 // status menampilkan status terkini.
-test("setelah Total bayar dibayar lewat Qrispy tiruan, pil status di Tautan Pesanan menjadi Selesai", async ({
+test("setelah Total bayar dibayar lewat Saya Bayar tiruan, pil status di Tautan Pesanan menjadi Selesai", async ({
   page,
   request,
 }) => {
@@ -47,7 +47,7 @@ test("setelah Total bayar dibayar lewat Qrispy tiruan, pil status di Tautan Pesa
     .select({ qrisId: pesanan.qrisId, totalBayar: pesanan.totalBayar })
     .from(pesanan)
     .where(eq(pesanan.email, email));
-  const respons = await request.post("/api/qrispy-tiruan/bayar", {
+  const respons = await request.post("/api/sayabayar-tiruan/bayar", {
     data: { qrisId: dipesan.qrisId, amount: dipesan.totalBayar },
   });
   expect(respons.status()).toBe(200);
@@ -107,7 +107,7 @@ test("nominal kurang dari Total bayar membuat pil status di Tautan Pesanan menja
     sidikJari: randomUUID(),
   });
 
-  const respons = await request.post("/api/qrispy-tiruan/bayar", {
+  const respons = await request.post("/api/sayabayar-tiruan/bayar", {
     data: { qrisId, amount: 45000 },
   });
   expect(respons.status()).toBe(200);

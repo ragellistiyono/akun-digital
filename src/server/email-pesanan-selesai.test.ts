@@ -26,14 +26,14 @@ import {
   buatPesananGratis,
   buatPesananSaldo,
 } from "./pesanan";
-import { bayarQrisTiruan } from "./qrispy-tiruan";
+import { bayarQrisTiruan } from "./sayabayar-tiruan";
 import { ubahSaldoOlehAdmin } from "./saldo";
 import { isiItemStokUji, sisipkanProduk } from "./uji-katalog";
 import { sisipkanMember } from "./uji-member";
 import { kolomQris, sisipkanPesanan } from "./uji-pesanan";
 import { buatVoucher } from "./voucher";
 
-// Test integrasi dengan database app_test, Qrispy tiruan, dan email tiruan dari .env.ci (EMAIL_MODE=tiruan,
+// Test integrasi dengan database app_test, Saya Bayar tiruan, dan email tiruan dari .env.ci (EMAIL_MODE=tiruan,
 // EMAIL_FROM dan APP_URL bernilai contoh OD-1). Pekerja pg-boss tidak berjalan di proses test, jadi setiap
 // test menjalankan sendiri pekerjaan email yang dijadwalkan untuk Pesanan-nya.
 //
@@ -71,7 +71,7 @@ const ISI_ITEM_STOK = ["miwe.akun07@contoh.id", "Senja-7419", "Profil 3"];
 /**
  * Pesanan Netflix Premium 1 Bulan [CONTOH] yang Menunggu Pembayaran dengan rincian contoh PRD §5.5
  * (Harga jual Rp 50.000, potongan voucher Rp 5.000, Kode unik Rp 123, Total bayar Rp 45.123) dan satu Item
- * stok Ditahan berisi isi itu, lalu dibayar lewat Qrispy tiruan dan diproses lewat jalur cek status. Bila
+ * stok Ditahan berisi isi itu, lalu dibayar lewat Saya Bayar tiruan dan diproses lewat jalur cek status. Bila
  * `voucher` diberikan, Pesanan itu mencatat Voucher dan kodenya. Bila `hargaModal` diberikan, Pesanan itu
  * mencatat Harga modal itu.
  */
@@ -313,7 +313,7 @@ describe('email "Pesanan selesai" (PRD §6.3, §10.1, §10.2)', () => {
     expect(email.html).toContain("Dibayar dengan saldo");
   });
 
-  it("setelah pembayaran lewat Qrispy tiruan, tepat satu email terkirim ke email Pesanan, berisi Item stok, rincian nominal, dan Tautan Pesanan yang membuka Pesanan itu", async () => {
+  it("setelah pembayaran lewat Saya Bayar tiruan, tepat satu email terkirim ke email Pesanan, berisi Item stok, rincian nominal, dan Tautan Pesanan yang membuka Pesanan itu", async () => {
     const dibayar = await pesananDibayar();
 
     expect(await pekerjaanEmailPesananSelesai(dibayar.id)).toHaveLength(1);

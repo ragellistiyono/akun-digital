@@ -61,6 +61,8 @@ export async function aksiBuatTopUp(
   const hasil = await buatTopUp({
     idMember: sesiMember.user.id,
     nominal: masukan.data.nominal,
+    emailPembeli: sesiMember.user.email,
+    namaPembeli: sesiMember.user.name,
   });
   switch (hasil.hasil) {
     case "ditolak":

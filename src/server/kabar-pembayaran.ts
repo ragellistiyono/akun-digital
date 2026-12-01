@@ -1,4 +1,4 @@
-// Kabar pembayaran dari Qrispy (PRD §5.7, §5.9, ADR-0004). Semua jalur kabar pembayaran memanggil satu
+// Kabar pembayaran dari Saya Bayar (PRD §5.7, §5.9, ADR-0004). Semua jalur kabar pembayaran memanggil satu
 // pemroses yang sama. Status baru Pesanan dan perubahan Item stok-nya ditentukan hasilKabarPembayaran di
 // src/domain/kabar-pembayaran.ts; perpindahan status yang boleh ada di src/domain/status-pesanan.ts.
 import { and, eq } from "drizzle-orm";
@@ -7,6 +7,7 @@ import { biayaTransaksi } from "@/domain/biaya-transaksi";
 import { hasilKabarPembayaran } from "@/domain/kabar-pembayaran";
 import { perpindahanStatusPesanan } from "@/domain/status-pesanan";
 
+import { jadikanPesananQrisBerakhir } from "./akhir-pembayaran-qris";
 import { db } from "./db";
 import {
   itemStok,
@@ -22,21 +23,24 @@ import {
 } from "./item-stok";
 import { jadwalkanEmailPesananSelesai } from "./pekerjaan-latar";
 import { bacaPengaturanBiayaTransaksi } from "./pengaturan-toko";
-import { qrispyAktif, type Qrispy, type StatusQris } from "./qrispy";
+import {
+  pembayaranQrisAktif,
+  type PembayaranQris,
+  type StatusQris,
+} from "./pembayaran-qris";
 
 /** Pelaku perubahan status karena kabar pembayaran di Riwayat status Pesanan dan Top up (PRD §5.7, §15.4). */
-export const PELAKU_KABAR_PEMBAYARAN = "Qrispy";
+export const PELAKU_KABAR_PEMBAYARAN = "Saya Bayar";
 
-/** Jeda terpendek antara dua cek status ke Qrispy untuk Pesanan atau Top up yang sama (ADR-0004). */
+/** Jeda terpendek antara dua cek status ke Saya Bayar untuk Pesanan atau Top up yang sama (ADR-0004). */
 const JEDA_CEK_STATUS_MS = 15_000;
 
 /** Kabar bahwa QRIS sebuah Pesanan atau Top up sudah dibayar. */
 export type KabarPembayaran = {
   qrisId: string;
   /**
-   * Nominal yang diterima Qrispy, yang dibandingkan dengan Total bayar (PRD §5.9): selalu `amount` dari cek status
-   * yang menjawab `paid`, juga untuk kabar yang dipicu webhook `payment.received`. `received_amount` dari webhook
-   * tidak pernah dipakai di sini (ADR-0004 ▶ Keputusan 2026-11-22).
+   * Total nominal yang diterima, termasuk Kode unik, dibandingkan dengan Total bayar (PRD §5.9).
+   * Sumbernya hasil cek status `paid` Saya Bayar, termasuk bila pemeriksaan dipicu oleh webhook.
    */
   nominalDiterima: number;
   waktuBayar: Date;
@@ -174,17 +178,17 @@ export async function prosesKabarPembayaran(
   });
 }
 
-// Waktu cek status terakhir ke Qrispy, menurut id Pesanan atau id Top up. Disimpan di globalThis, karena Next.js bisa
+// Waktu cek status QRIS terakhir, menurut id Pesanan atau id Top up. Disimpan di globalThis, karena Next.js bisa
 // memuat modul ini lebih dari sekali dalam satu proses server, padahal semua yang memicu cek status harus
 // melihat batas yang sama. Toko berjalan sebagai satu proses di satu VPS (PRD §12).
 const wadah = globalThis as typeof globalThis & {
-  __cekStatusQrispyTerakhir?: Map<string, number>;
+  __cekStatusQrisTerakhir?: Map<string, number>;
 };
-const cekTerakhir = (wadah.__cekStatusQrispyTerakhir ??= new Map());
+const cekTerakhir = (wadah.__cekStatusQrisTerakhir ??= new Map());
 
 /**
- * Apakah Pesanan atau Top up itu sudah boleh ditanyakan lagi ke Qrispy pada waktu itu. Bila boleh, waktu itu langsung
- * dicatat sebagai cek terakhir, sebelum Qrispy ditanya, sehingga permintaan yang datang bersamaan
+ * Apakah Pesanan atau Top up itu sudah boleh diperiksa lagi. Bila boleh, waktu itu langsung
+ * dicatat sebagai cek terakhir, sebelum Saya Bayar ditanya, sehingga permintaan yang datang bersamaan
  * menunggu giliran berikutnya. Catatan yang sudah lewat 15 detik dibuang.
  *
  * Dengan `tanpaMenunggu`, cek selalu boleh walaupun giliran 15 detiknya belum tiba, tetapi waktunya tetap dicatat
@@ -205,18 +209,15 @@ export function ambilGiliranCek(
 }
 
 /**
- * Jalur cek status (ADR-0004): menanyakan status QRIS sebuah Pesanan Menunggu Pembayaran ke Qrispy lewat
- * adaptor, paling sering sekali per 15 detik untuk setiap Pesanan, lalu meneruskan status `paid` ke
- * prosesKabarPembayaran dengan `amount` sebagai nominal diterima. Dipicu saat halaman di Tautan Pesanan
- * dimuat.
- *
- * Kegagalan menanyakan status, misalnya Qrispy menjawab 429, hanya dicatat di log; Pesanan tidak berubah,
- * dan cek berikutnya menunggu giliran 15 detik berikutnya. Adaptor Qrispy dan waktu "sekarang" bisa
- * diganti untuk test.
+ * Halaman bayar memeriksa status di Saya Bayar paling sering sekali per 15 detik per Pesanan.
+ * Pembayaran, pembatalan, dan kedaluwarsa memakai transisi yang sama dengan webhook.
  */
 export async function cekStatusPembayaran(
   tautan: string,
-  { qrispy, sekarang = new Date() }: { qrispy?: Qrispy; sekarang?: Date } = {},
+  {
+    pembayaranQris,
+    sekarang = new Date(),
+  }: { pembayaranQris?: PembayaranQris; sekarang?: Date } = {},
 ) {
   const [menunggu] = await db
     .select({ id: pesanan.id, qrisId: pesanan.qrisId })
@@ -233,11 +234,25 @@ export async function cekStatusPembayaran(
 
   let status: StatusQris;
   try {
-    status = await (qrispy ?? qrispyAktif()).cekStatusQris(qrisId);
+    status = await (pembayaranQris ?? pembayaranQrisAktif()).cekStatusQris(
+      qrisId,
+    );
   } catch (galat) {
     console.error(
-      `Status QRIS ${qrisId} gagal ditanyakan ke Qrispy. Status ditanyakan lagi paling cepat 15 detik kemudian.`,
+      `Status QRIS ${qrisId} belum bisa dibaca. Status ditanyakan lagi paling cepat 15 detik kemudian.`,
       galat,
+    );
+    return;
+  }
+  if (
+    status.paymentStatus === "expired" ||
+    status.paymentStatus === "cancelled"
+  ) {
+    await jadikanPesananQrisBerakhir(
+      menunggu.id,
+      status.paymentStatus === "expired" ? "Kedaluwarsa" : "Dibatalkan",
+      sekarang,
+      PELAKU_KABAR_PEMBAYARAN,
     );
     return;
   }

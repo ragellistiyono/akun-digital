@@ -1,7 +1,7 @@
-// Top up oleh Member (PRD §15.3, §15.4) beserta QRIS-nya dari Qrispy (ADR-0004). Isian Nominal top up diperiksa
+// Top up oleh Member (PRD §15.3, §15.4) beserta QRIS-nya dari Saya Bayar (ADR-0004). Isian Nominal top up diperiksa
 // periksaIsianTopUp (src/domain/isian-top-up.ts); bentuk Nomor Top up ada di src/domain/nomor-top-up.ts; Total bayar
 // dan pemeriksaan nominal QRIS ada di src/domain/total-bayar-top-up.ts; Top up yang boleh dibatalkan ditentukan
-// perpindahanStatusTopUp (src/domain/status-top-up.ts) dan akibat jawaban Qrispy hasilPembatalanPesanan
+// perpindahanStatusTopUp (src/domain/status-top-up.ts) dan akibat jawaban Saya Bayar hasilPembatalanPesanan
 // (src/domain/pembatalan-pesanan.ts), karena pembatalan Top up mengikuti §5.8. Pemeriksaan bahwa yang membuat dan
 // membuka Top up adalah Member pemiliknya dilakukan pemanggilnya lewat `idMember` dari sesi.
 import { randomBytes } from "node:crypto";
@@ -14,16 +14,17 @@ import {
   periksaIsianTopUp,
 } from "@/domain/isian-top-up";
 import { nomorTopUp } from "@/domain/nomor-top-up";
-import { hasilPembatalanPesanan } from "@/domain/pembatalan-pesanan";
-import { perpindahanStatusTopUp } from "@/domain/status-top-up";
 import { periksaTagihanQrisTopUp } from "@/domain/total-bayar-top-up";
 
+import { jadikanTopUpQrisBerakhir } from "./akhir-pembayaran-qris";
 import { db } from "./db";
 import { riwayatStatusTopUp, topUp, user } from "./db/schema";
-import { teruskanStatusDibayarTopUp } from "./kabar-pembayaran-top-up";
 import { jadwalkanKedaluwarsaTopUp } from "./pekerjaan-latar";
-import { mintaPembatalanQris } from "./pembatalan-pesanan";
-import { qrispyAktif, type QrisBaru, type Qrispy } from "./qrispy";
+import {
+  pembayaranQrisAktif,
+  type QrisBaru,
+  type PembayaranQris,
+} from "./pembayaran-qris";
 
 /** Pelaku perubahan status oleh Member di Riwayat status Top up (PRD §15.4). */
 const PELAKU_MEMBER = "Member";
@@ -39,21 +40,6 @@ const nomorSudahDipakai = (galat: unknown) =>
   galat.cause instanceof postgres.PostgresError &&
   galat.cause.code === "23505" &&
   galat.cause.constraint_name === "top_up_nomor_top_up_unik";
-
-/**
- * Membatalkan QRIS yang tidak jadi dipakai. Bila pembatalannya gagal, QRIS itu tidak tertaut ke Top up mana pun dan
- * kedaluwarsa sendiri setelah 15 menit.
- */
-async function batalkanQrisTakTerpakai(qrispy: Qrispy, qris: QrisBaru) {
-  try {
-    await qrispy.batalkanQris(qris.qrisId);
-  } catch (galat) {
-    console.error(
-      `QRIS ${qris.qrisId} tidak jadi dipakai untuk Top up, tetapi pembatalannya di Qrispy gagal. QRIS itu tidak tertaut ke Top up mana pun.`,
-      galat,
-    );
-  }
-}
 
 /** Nomor Top up Menunggu Pembayaran milik Member itu, atau null bila tidak ada (PRD §15.3). */
 async function topUpMenunggu(
@@ -96,22 +82,36 @@ export type HasilBuatTopUp =
  * - Selagi Member masih punya Top up Menunggu Pembayaran, hasilnya Top up itu, tanpa memeriksa isian dan tanpa
  *   membuat QRIS. Batas ini hanya menghitung Top up, terpisah dari batas Pesanan menunggu (PRD §5.4).
  * - Isian yang ditolak periksaIsianTopUp tidak membuat apa pun.
- * - Selain itu QRIS diterbitkan untuk Nominal top up, dengan Nomor Top up sebagai `payment_reference` (ADR-0004).
- *   QRIS yang nominalnya tidak cocok dibatalkan, dan tidak ada Top up yang dibuat.
+ * - Selain itu Saya Bayar menerbitkan QRIS untuk Nominal top up dengan Nomor Top up pada deskripsi.
+ *   QRIS yang nominalnya tidak cocok tidak ditampilkan, dan tidak ada Top up yang dibuat.
  * - Top up, baris Riwayat status "Menunggu Pembayaran" dengan pelaku Member, dan pekerjaan kedaluwarsanya disimpan
  *   dalam satu transaksi. Baris user Member dikunci lebih dulu, jadi dua "Bayar dengan QRIS" bersamaan menghasilkan
- *   satu Top up; yang kalah membatalkan QRIS-nya dan mendapat Top up yang menang.
- * - Bila Nomor Top up acaknya sudah dipakai, QRIS-nya dibatalkan, lalu nomor dan QRIS dibuat ulang.
+ *   satu Top up. Percobaan yang kalah mendapat Top up yang menang. QRIS yang tidak dipakai kedaluwarsa sendiri.
+ * - Bila Nomor Top up acaknya sudah dipakai, nomor dan QRIS dibuat ulang.
  *
- * Adaptor Qrispy, pembuat Nomor Top up, dan waktu "sekarang" bisa diganti untuk test.
+ * Adaptor pembayaran QRIS, pembuat Nomor Top up, dan waktu "sekarang" bisa diganti untuk test.
  */
 export async function buatTopUp(
-  { idMember, nominal }: { idMember: string; nominal: string },
   {
-    qrispy = qrispyAktif(),
+    idMember,
+    nominal,
+    emailPembeli,
+    namaPembeli,
+  }: {
+    idMember: string;
+    nominal: string;
+    emailPembeli?: string;
+    namaPembeli?: string;
+  },
+  {
+    pembayaranQris = pembayaranQrisAktif(),
     buatNomorTopUp = nomorTopUpAcak,
     sekarang = new Date(),
-  }: { qrispy?: Qrispy; buatNomorTopUp?: () => string; sekarang?: Date } = {},
+  }: {
+    pembayaranQris?: PembayaranQris;
+    buatNomorTopUp?: () => string;
+    sekarang?: Date;
+  } = {},
 ): Promise<HasilBuatTopUp> {
   for (let percobaan = 1; ; percobaan++) {
     const menunggu = await topUpMenunggu(db, idMember);
@@ -126,9 +126,11 @@ export async function buatTopUp(
 
     let qris: QrisBaru;
     try {
-      qris = await qrispy.buatQris({
+      qris = await pembayaranQris.buatQris({
         amount: nominalTopUp,
         paymentReference: nomor,
+        ...(emailPembeli && { emailPembeli }),
+        ...(namaPembeli && { namaPembeli }),
       });
     } catch (galat) {
       console.error(`QRIS untuk Top up ${nomor} gagal dibuat.`, galat);
@@ -144,7 +146,6 @@ export async function buatTopUp(
       console.error(
         `QRIS ${qris.qrisId} untuk Top up ${nomor} ditolak: ${tagihan.alasan}.`,
       );
-      await batalkanQrisTakTerpakai(qrispy, qris);
       return { hasil: "qris-gagal" };
     }
 
@@ -188,13 +189,11 @@ export async function buatTopUp(
         return { hasil: "dibuat", nomorTopUp: nomor } as const;
       });
     } catch (galat) {
-      await batalkanQrisTakTerpakai(qrispy, qris);
       if (nomorSudahDipakai(galat) && percobaan < BATAS_PERCOBAAN_NOMOR) {
         continue;
       }
       throw galat;
     }
-    if (hasil.hasil !== "dibuat") await batalkanQrisTakTerpakai(qrispy, qris);
     return hasil;
   }
 }
@@ -236,94 +235,29 @@ export async function bacaTopUpMember({
 type HasilBatalkanTopUp =
   | { hasil: "tidak-ditemukan" }
   | { hasil: "tidak-bisa-dibatalkan" }
-  | { hasil: "dibatalkan" }
-  | { hasil: "sudah-dibayar" }
-  | { hasil: "gagal" };
+  | { hasil: "dibatalkan" };
 
 /**
- * Menjadikan Top up itu Dibatalkan dalam satu transaksi, selama perpindahannya masih boleh. Baris Top up dikunci
- * lebih dulu, jadi pembatalan dan kedaluwarsa yang bersamaan diproses satu per satu. Hasilnya false bila status Top
- * up sudah berubah.
- */
-async function jadikanDibatalkan(topUpId: string, sekarang: Date) {
-  return db.transaction(async (tx) => {
-    const [terkunci] = await tx
-      .select({ status: topUp.status })
-      .from(topUp)
-      .where(eq(topUp.id, topUpId))
-      .for("update");
-    if (
-      !perpindahanStatusTopUp({ dari: terkunci.status, ke: "Dibatalkan" }).boleh
-    ) {
-      return false;
-    }
-    await tx
-      .update(topUp)
-      .set({ status: "Dibatalkan" })
-      .where(eq(topUp.id, topUpId));
-    await tx.insert(riwayatStatusTopUp).values({
-      topUpId,
-      waktu: sekarang,
-      status: "Dibatalkan",
-      pelaku: PELAKU_MEMBER,
-    });
-    return true;
-  });
-}
-
-/**
- * "Batalkan" di Halaman bayar Top up (PRD §15.3, mengikuti §5.8), hanya untuk Top up milik Member itu.
- *
- * - Hanya Top up Menunggu Pembayaran yang bisa dibatalkan (PRD §15.4); Qrispy tidak dimintai pembatalan untuk yang
- *   lain.
- * - Toko meminta pembatalan QRIS-nya ke Qrispy. Bila permintaan itu gagal, status QRIS-nya ditanyakan, lalu
- *   hasilPembatalanPesanan menentukan akibatnya.
- * - Bila QRIS-nya ternyata sudah dibayar, Top up diproses sebagai sudah dibayar lewat prosesKabarPembayaranTopUp,
- *   dengan `amount` dari status `paid` sebagai nominal diterima, dan hasilnya "sudah-dibayar". Top up itu menjadi
- *   Berhasil atau Bermasalah menurut nominalnya (PRD §15.5).
- * - Top up Dibatalkan mencatat Member sebagai pelaku di Riwayat status Top up.
- *
- * Adaptor Qrispy dan waktu "sekarang" bisa diganti untuk test.
+ * Membatalkan Top up milik Member itu tanpa menghubungi Saya Bayar atau mengubah Saldo.
+ * Baris terkunci menentukan pemenang bila pembatalan dan kabar pembayaran tiba bersamaan.
  */
 export async function batalkanTopUp(
   { nomorTopUp, idMember }: { nomorTopUp: string; idMember: string },
-  { qrispy, sekarang = new Date() }: { qrispy?: Qrispy; sekarang?: Date } = {},
+  { sekarang = new Date() }: { sekarang?: Date } = {},
 ): Promise<HasilBatalkanTopUp> {
   const [dibaca] = await db
-    .select({ id: topUp.id, status: topUp.status, qrisId: topUp.qrisId })
+    .select({ id: topUp.id })
     .from(topUp)
     .where(and(eq(topUp.nomorTopUp, nomorTopUp), eq(topUp.userId, idMember)));
   if (!dibaca) return { hasil: "tidak-ditemukan" };
-  if (
-    !perpindahanStatusTopUp({ dari: dibaca.status, ke: "Dibatalkan" }).boleh
-  ) {
-    return { hasil: "tidak-bisa-dibatalkan" };
-  }
-
-  const jawaban = await mintaPembatalanQris(
-    qrispy ?? qrispyAktif(),
-    dibaca.qrisId,
+  const hasil = await jadikanTopUpQrisBerakhir(
+    dibaca.id,
+    "Dibatalkan",
+    sekarang,
+    PELAKU_MEMBER,
   );
-  const statusQris =
-    jawaban.pembatalanQris === "ditolak" ? jawaban.status : null;
-  const { akibat } = hasilPembatalanPesanan(
-    jawaban.pembatalanQris === "diterima"
-      ? jawaban
-      : {
-          pembatalanQris: "ditolak",
-          statusQris: statusQris?.paymentStatus ?? null,
-        },
-  );
-  switch (akibat) {
-    case "dibatalkan":
-      return (await jadikanDibatalkan(dibaca.id, sekarang))
-        ? { hasil: "dibatalkan" }
-        : { hasil: "tidak-bisa-dibatalkan" };
-    case "diproses-sebagai-dibayar":
-      // Akibat ini hanya datang dari status `paid`, yang membawa nominal diterima dan waktu bayarnya.
-      await teruskanStatusDibayarTopUp(dibaca.qrisId, statusQris, { sekarang });
-      return { hasil: "sudah-dibayar" };
-    case "gagal":
-      return { hasil: "gagal" };
-  }
+  if (hasil.diubah) return { hasil: "dibatalkan" };
+  return hasil.status
+    ? { hasil: "tidak-bisa-dibatalkan" }
+    : { hasil: "tidak-ditemukan" };
 }

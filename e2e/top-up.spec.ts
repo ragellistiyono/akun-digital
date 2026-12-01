@@ -1,10 +1,12 @@
+import { kirimKabarSayaBayar } from "./webhook-sayabayar";
+
 import { randomUUID } from "node:crypto";
 
 import { expect, test, type Page } from "./perlengkapan-toko";
 import { eq } from "drizzle-orm";
 
 // DATABASE_URL dari .env.ci yang dimuat playwright.config.ts, jadi data ini masuk ke database app_test. Server e2e
-// memakai Qrispy tiruan dari .env.ci (QRISPY_MODE=tiruan). Database dipakai bersama test lain yang berjalan bersamaan,
+// memakai Saya Bayar tiruan dari .env.ci (SAYABAYAR_MODE=tiruan). Database dipakai bersama test lain yang berjalan bersamaan,
 // jadi setiap test memakai Member dengan email unik.
 import { db } from "../src/server/db";
 import { riwayatSaldo, topUp, user } from "../src/server/db/schema";
@@ -13,7 +15,7 @@ import { buatTopUp } from "../src/server/top-up";
 import { sisipkanMember } from "../src/server/uji-member";
 
 // Halaman Top up dan Halaman bayar Top up (T77, PRD §15.3, §15.4, UAT-O2, UAT-O3), serta kabar pembayaran Top up
-// lewat Qrispy tiruan, yang pemicu bayarnya ada di POST /api/qrispy-tiruan/bayar (T78, PRD §15.5).
+// lewat Saya Bayar tiruan, yang pemicu bayarnya ada di POST /api/sayabayar-tiruan/bayar (T78, PRD §15.5).
 
 // Koneksi database tidak ditutup di afterAll; lihat catatan di checkout.spec.ts.
 
@@ -262,7 +264,7 @@ async function saldoDanRiwayat(idMember: string) {
 }
 
 // UAT-O2 langkah 3–4, PRD §15.3, §15.5 (issue T78).
-test("Top up Rp 10.000 yang dibayar lewat Qrispy tiruan menambah saldo tepat Rp 10.000, lalu Halaman bayar Top up berpindah sendiri ke Riwayat saldo dengan pesan PRD", async ({
+test("Top up Rp 10.000 yang dibayar lewat Saya Bayar tiruan menambah saldo tepat Rp 10.000, lalu Halaman bayar Top up berpindah sendiri ke Riwayat saldo dengan pesan PRD", async ({
   page,
   request,
 }) => {
@@ -282,12 +284,12 @@ test("Top up Rp 10.000 yang dibayar lewat Qrispy tiruan menambah saldo tepat Rp 
   const dibuat = await bacaTopUp(nomorTopUp);
   expect(dibuat.totalBayar).toBeGreaterThan(10000);
 
-  const respons = await request.post("/api/qrispy-tiruan/bayar", {
+  const respons = await request.post("/api/sayabayar-tiruan/bayar", {
     data: { qrisId: dibuat.qrisId, amount: dibuat.totalBayar },
   });
   expect(respons.status()).toBe(200);
 
-  // Status QRIS ditanyakan ke Qrispy paling sering sekali per 15 detik, dan sekali sudah ditanyakan saat halaman
+  // Status QRIS ditanyakan ke Saya Bayar paling sering sekali per 15 detik, dan sekali sudah ditanyakan saat halaman
   // dibuka (ADR-0004), jadi pembayarannya terbaca paling lambat sekitar 15 detik kemudian.
   await expect(page).toHaveURL("/akun/riwayat-saldo", { timeout: 25_000 });
   await expect(pesanStatus(page)).toHaveText(
@@ -326,7 +328,7 @@ const PESAN_SUDAH_DIBAYAR =
 
 /**
  * Login sebagai Member baru, lalu membuat Top up Rp 10.000 sampai Halaman bayar Top up terbuka. Halaman itu tidak
- * menanyakan statusnya ke server toko, supaya pembayaran yang dicatat test hanya terbaca lewat "Batalkan".
+ * menanyakan statusnya ke server toko, supaya penerimaan webhook dapat diperiksa tanpa balapan dengan polling.
  */
 async function bukaHalamanBayarTopUp(page: Page) {
   const member = await memberBaru();
@@ -345,15 +347,17 @@ async function bukaHalamanBayarTopUp(page: Page) {
 }
 
 // PRD §15.3 ▶ Keputusan 2026-11-21 (#240) (issue T78-b).
-test("Batalkan yang ditolak Qrispy tiruan karena Top up sudah dibayar dengan nominal cukup membawa Member ke Riwayat saldo dengan pesan penjelas tanpa pesan berhasil, sekali saja, dan Top up Berhasil", async ({
+test("Batalkan setelah webhook melunasi Top up membawa Member ke Riwayat saldo dengan pesan penjelas tanpa pesan berhasil, sekali saja, dan Top up Berhasil", async ({
   page,
   request,
 }) => {
   const dibuka = await bukaHalamanBayarTopUp(page);
-  const respons = await request.post("/api/qrispy-tiruan/bayar", {
+  const respons = await request.post("/api/sayabayar-tiruan/bayar", {
     data: { qrisId: dibuka.qrisId, amount: dibuka.totalBayar },
   });
   expect(respons.status()).toBe(200);
+  const kabar = await kirimKabarSayaBayar(request, dibuka.qrisId, "paid");
+  expect(kabar.status()).toBe(200);
 
   await isi(page).getByRole("button", { name: "Batalkan" }).click();
 
@@ -370,15 +374,17 @@ test("Batalkan yang ditolak Qrispy tiruan karena Top up sudah dibayar dengan nom
 });
 
 // PRD §15.3 ▶ Keputusan 2026-11-21 (#240) (issue T78-b).
-test("Batalkan yang ditolak Qrispy tiruan karena Top up sudah dibayar dengan nominal kurang membawa Member ke Halaman Top up Bermasalah tanpa pesan penjelas", async ({
+test("Batalkan setelah webhook menerima nominal kurang membawa Member ke Halaman Top up Bermasalah tanpa pesan penjelas", async ({
   page,
   request,
 }) => {
   const dibuka = await bukaHalamanBayarTopUp(page);
-  const respons = await request.post("/api/qrispy-tiruan/bayar", {
+  const respons = await request.post("/api/sayabayar-tiruan/bayar", {
     data: { qrisId: dibuka.qrisId, amount: 10000 },
   });
   expect(respons.status()).toBe(200);
+  const kabar = await kirimKabarSayaBayar(request, dibuka.qrisId, "paid");
+  expect(kabar.status()).toBe(200);
 
   await isi(page).getByRole("button", { name: "Batalkan" }).click();
 
@@ -419,7 +425,7 @@ test("Batalkan untuk Top up yang sudah Berhasil menampilkan pesan penjelas yang 
 });
 
 // PRD §15.4, §15.5 butir 2, dan pola Halaman Pesanan Bermasalah (§6.2) (issue T78).
-test("Top up yang dibayar dengan nominal kurang lewat Qrispy tiruan menampilkan Halaman Top up Bermasalah, dan saldo tidak berubah", async ({
+test("Top up yang dibayar dengan nominal kurang lewat Saya Bayar tiruan menampilkan Halaman Top up Bermasalah, dan saldo tidak berubah", async ({
   page,
   request,
 }) => {
@@ -427,7 +433,7 @@ test("Top up yang dibayar dengan nominal kurang lewat Qrispy tiruan menampilkan 
   const hasil = await buatTopUp({ idMember: id, nominal: "10000" });
   if (hasil.hasil !== "dibuat") throw new Error(hasil.hasil);
   const dibuat = await bacaTopUp(hasil.nomorTopUp);
-  const respons = await request.post("/api/qrispy-tiruan/bayar", {
+  const respons = await request.post("/api/sayabayar-tiruan/bayar", {
     data: { qrisId: dibuat.qrisId, amount: 10000 },
   });
   expect(respons.status()).toBe(200);

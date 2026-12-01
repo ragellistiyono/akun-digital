@@ -11,8 +11,8 @@ const tidakDitemukan = () =>
   );
 
 // Status Pesanan yang ditanyakan Halaman bayar secara berkala (ADR-0004: Halaman bayar menanyakan status ke
-// server toko, bukan ke Qrispy). Siapa pun yang memegang Tautan Pesanan boleh membacanya (PRD §6.2). Jalur
-// cek status ke Qrispy dijalankan dulu, paling sering sekali per 15 detik untuk setiap Pesanan, supaya
+// server toko, bukan ke Saya Bayar). Siapa pun yang memegang Tautan Pesanan boleh membacanya (PRD §6.2). Jalur
+// cek status ke Saya Bayar dijalankan dulu, paling sering sekali per 15 detik untuk setiap Pesanan, supaya
 // pembayaran yang sudah masuk terbaca tanpa Halaman bayar dimuat ulang.
 export async function GET(
   _request: Request,

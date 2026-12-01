@@ -1,4 +1,7 @@
 # Local PostgreSQL for development: `docker compose up -d`.
+# Next.js berjalan di luar Compose. Atur SAYABAYAR_MODE=tiruan, SAYABAYAR_BASE_URL,
+# SAYABAYAR_API_KEY, SAYABAYAR_WEBHOOK_SECRET dan SAYABAYAR_CHANNEL_PREFERENCE di .env
+# mengikuti .env.example. Rahasia pembayaran tidak diteruskan ke PostgreSQL.
 services:
   postgres:
     image: postgres:17

@@ -42,11 +42,11 @@ describe("nominalTagihanQris", () => {
   });
 });
 
-// ADR-0004: Total bayar adalah `amount` dan Kode unik adalah `unique_id` dari Qrispy. QRIS ditolak bila
+// ADR-0004: Total bayar adalah `amount` dan Kode unik adalah `unique_id` dari Saya Bayar. QRIS ditolak bila
 // `requested_amount` tidak sama dengan nominal yang dikirim toko, atau `amount` tidak sama dengan
-// `requested_amount + unique_id`. Angka contohnya dari docs/referensi/qrispy-api.md bagian 3.
+// jumlah nominal pokok dan Kode unik pada tagihan.
 describe("periksaTagihanQris", () => {
-  it("QRIS contoh Qrispy cocok: Total bayar Rp 50.123 dengan Kode unik Rp 123", () => {
+  it("QRIS contoh Saya Bayar cocok: Total bayar Rp 50.123 dengan Kode unik Rp 123", () => {
     expect(
       periksaTagihanQris({
         hargaJual: 50000,

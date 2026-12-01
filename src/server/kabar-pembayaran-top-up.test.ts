@@ -14,13 +14,13 @@ import {
   simpanPengaturanToko,
   type PengaturanBiayaTransaksi,
 } from "./pengaturan-toko";
-import type { Qrispy } from "./qrispy";
-import { bayarQrisTiruan, qrispyTiruan } from "./qrispy-tiruan";
+import type { PembayaranQris } from "./pembayaran-qris";
+import { bayarQrisTiruan, sayaBayarTiruan } from "./sayabayar-tiruan";
 import { buatTopUp } from "./top-up";
 import { kunciPengaturanToko } from "./uji-pengaturan-toko";
 import { sisipkanMember } from "./uji-member";
 
-// Test integrasi kabar pembayaran Top up (T78, PRD §15.4, §15.5) dengan database app_test dan Qrispy tiruan dari
+// Test integrasi kabar pembayaran Top up (T78, PRD §15.4, §15.5) dengan database app_test dan Saya Bayar tiruan dari
 // .env.ci, yang dipakai bersama test lain. Setiap test memakai Member dengan email unik. Angka Nominal top up, Kode
 // unik, Total bayar, dan Biaya transaksi diambil dari tests/golden/kabar-pembayaran-top-up.json dan contoh PRD §15.5.
 // Pengaturan Biaya transaksi dikunci dan diisi nilai awal PRD §14.3 (0,7% dan Rp 100.000) selama berkas ini berjalan,
@@ -48,28 +48,30 @@ const SEKARANG = new Date("2026-11-21T10:05:02+07:00");
 // test dijalankan.
 const WAKTU_DIBUAT = new Date("2026-11-21T10:00:00+07:00");
 
-/** Qrispy tiruan yang menerbitkan QRIS dengan Kode unik itu. */
-function qrispyKodeUnik(kodeUnik: number) {
+/** Saya Bayar tiruan yang menerbitkan QRIS dengan Kode unik itu. */
+function qrisKodeUnik(kodeUnik: number) {
   return {
-    ...qrispyTiruan,
+    ...sayaBayarTiruan,
     buatQris: async (masukan) => ({
-      ...(await qrispyTiruan.buatQris(masukan)),
+      ...(await sayaBayarTiruan.buatQris(masukan)),
       amount: masukan.amount + kodeUnik,
       uniqueId: kodeUnik,
     }),
-    cekStatusQris: vi.fn<Qrispy["cekStatusQris"]>(qrispyTiruan.cekStatusQris),
-  } satisfies Qrispy;
+    cekStatusQris: vi.fn<PembayaranQris["cekStatusQris"]>(
+      sayaBayarTiruan.cekStatusQris,
+    ),
+  } satisfies PembayaranQris;
 }
 
 /** Member baru dengan Top up Menunggu Pembayaran sebesar Nominal top up dan Kode unik itu. */
 async function topUpMenunggu({
   nominalTopUp,
   kodeUnik,
-  qrispy = qrispyKodeUnik(kodeUnik),
+  pembayaranQris = qrisKodeUnik(kodeUnik),
 }: {
   nominalTopUp: number;
   kodeUnik: number;
-  qrispy?: Qrispy;
+  pembayaranQris?: PembayaranQris;
 }) {
   const email = `budi-${randomUUID()}@example.test`;
   await sisipkanMember({ email, password: "sandi-uji-member-123" });
@@ -79,7 +81,7 @@ async function topUpMenunggu({
     .where(eq(user.email, email));
   const hasil = await buatTopUp(
     { idMember, nominal: String(nominalTopUp) },
-    { qrispy, sekarang: WAKTU_DIBUAT },
+    { pembayaranQris, sekarang: WAKTU_DIBUAT },
   );
   if (hasil.hasil !== "dibuat") throw new Error(`Top up gagal: ${hasil.hasil}`);
   const [dibuat] = await db
@@ -162,7 +164,7 @@ describe("prosesKabarPembayaranTopUp (PRD §15.4, §15.5)", () => {
       ],
       riwayatStatus: [
         { status: "Menunggu Pembayaran", pelaku: "Member" },
-        { status: "Berhasil", pelaku: "Qrispy" },
+        { status: "Berhasil", pelaku: "Saya Bayar" },
       ],
     });
   });
@@ -212,7 +214,7 @@ describe("prosesKabarPembayaranTopUp (PRD §15.4, §15.5)", () => {
       riwayatSaldo: [],
       riwayatStatus: [
         { status: "Menunggu Pembayaran", pelaku: "Member" },
-        { status: "Bermasalah", pelaku: "Qrispy" },
+        { status: "Bermasalah", pelaku: "Saya Bayar" },
       ],
     });
 
@@ -294,16 +296,16 @@ describe("prosesKabarPembayaranTopUp (PRD §15.4, §15.5)", () => {
 });
 
 describe("cekStatusPembayaranTopUp (ADR-0004)", () => {
-  it("Top up Rp 10.000 yang dibayar lewat Qrispy tiruan menjadi Berhasil dan menambah saldo tepat Rp 10.000, dan Qrispy ditanya paling sering sekali per 15 detik", async () => {
-    const qrispy = qrispyKodeUnik(123);
+  it("Top up Rp 10.000 yang dibayar lewat Saya Bayar tiruan menjadi Berhasil dan menambah saldo tepat Rp 10.000, dan Saya Bayar ditanya paling sering sekali per 15 detik", async () => {
+    const pembayaranQris = qrisKodeUnik(123);
     const dibuat = await topUpMenunggu({
       nominalTopUp: 10000,
       kodeUnik: 123,
-      qrispy,
+      pembayaranQris,
     });
 
     await cekStatusPembayaranTopUp(dibuat.nomorTopUp, dibuat.idMember, {
-      qrispy,
+      pembayaranQris,
       sekarang: SEKARANG,
     });
     expect((await keadaan(dibuat.id, dibuat.idMember)).status).toBe(
@@ -314,15 +316,15 @@ describe("cekStatusPembayaranTopUp (ADR-0004)", () => {
       { qrisId: dibuat.qrisId, amount: 10123 },
       { sekarang: WAKTU_BAYAR },
     );
-    // Masih dalam 15 detik sejak cek pertama: Qrispy tidak ditanya lagi.
+    // Masih dalam 15 detik sejak cek pertama: Saya Bayar tidak ditanya lagi.
     await cekStatusPembayaranTopUp(dibuat.nomorTopUp, dibuat.idMember, {
-      qrispy,
+      pembayaranQris,
       sekarang: new Date(SEKARANG.getTime() + 14_999),
     });
-    expect(qrispy.cekStatusQris).toHaveBeenCalledTimes(1);
+    expect(pembayaranQris.cekStatusQris).toHaveBeenCalledTimes(1);
 
     await cekStatusPembayaranTopUp(dibuat.nomorTopUp, dibuat.idMember, {
-      qrispy,
+      pembayaranQris,
       sekarang: new Date(SEKARANG.getTime() + 15_000),
     });
     const akhir = await keadaan(dibuat.id, dibuat.idMember);
@@ -333,15 +335,15 @@ describe("cekStatusPembayaranTopUp (ADR-0004)", () => {
   });
 
   it("Member lain tidak memicu cek status Top up itu", async () => {
-    const qrispy = qrispyKodeUnik(123);
+    const pembayaranQris = qrisKodeUnik(123);
     const dibuat = await topUpMenunggu({
       nominalTopUp: 10000,
       kodeUnik: 123,
-      qrispy,
+      pembayaranQris,
     });
     await cekStatusPembayaranTopUp(dibuat.nomorTopUp, randomUUID(), {
-      qrispy,
+      pembayaranQris,
     });
-    expect(qrispy.cekStatusQris).not.toHaveBeenCalled();
+    expect(pembayaranQris.cekStatusQris).not.toHaveBeenCalled();
   });
 });

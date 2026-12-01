@@ -11,8 +11,8 @@ import { prosesKabarPembayaran } from "./kabar-pembayaran";
 import { prosesKedaluwarsaPesanan } from "./kedaluwarsa-pesanan";
 import { batalkanPesanan } from "./pembatalan-pesanan";
 import { bacaPesananLewatTautan, buatPesanan } from "./pesanan";
-import type { Qrispy } from "./qrispy";
-import { qrispyTiruan } from "./qrispy-tiruan";
+import type { PembayaranQris } from "./pembayaran-qris";
+import { sayaBayarTiruan } from "./sayabayar-tiruan";
 import { sisipkanProduk } from "./uji-katalog";
 import { buatVoucher, type SyaratVoucher } from "./voucher";
 import { kolomQris } from "./uji-pesanan";
@@ -62,10 +62,10 @@ async function voucherBaru(
   return { id, kode };
 }
 
-/** Qrispy tiruan dengan Kode unik tetap dan waktu kedaluwarsa 10.15 WIB. */
-function qrispyKodeUnik(kodeUnik: number): Qrispy & {
-  buatQris: ReturnType<typeof vi.fn<Qrispy["buatQris"]>>;
-  batalkanQris: ReturnType<typeof vi.fn<Qrispy["batalkanQris"]>>;
+/** Saya Bayar tiruan dengan Kode unik tetap dan waktu kedaluwarsa 10.15 WIB. */
+function qrisKodeUnik(kodeUnik: number): PembayaranQris & {
+  buatQris: ReturnType<typeof vi.fn<PembayaranQris["buatQris"]>>;
+  batalkanQris: ReturnType<typeof vi.fn<PembayaranQris["batalkanQris"]>>;
 } {
   return {
     buatQris: vi.fn(async ({ amount }) => ({
@@ -77,7 +77,7 @@ function qrispyKodeUnik(kodeUnik: number): Qrispy & {
       gambarQr: "data:image/png;base64,iVBORw0KGgo=",
     })),
     batalkanQris: vi.fn(async () => {}),
-    cekStatusQris: qrispyTiruan.cekStatusQris,
+    cekStatusQris: sayaBayarTiruan.cekStatusQris,
   };
 }
 
@@ -117,33 +117,33 @@ function pesananDenganVoucher(voucherId: string) {
     .where(eq(pesanan.voucherId, voucherId));
 }
 
-/** Qrispy yang baru menerbitkan QRIS setelah dua checkout memintanya, supaya keduanya lolos pemeriksaan pertama. */
-function qrispyMenungguDuaPermintaan() {
-  const qrispy = qrispyKodeUnik(123);
-  const terbitkan = qrispy.buatQris.getMockImplementation()!;
+/** Saya Bayar yang baru menerbitkan QRIS setelah dua checkout memintanya, supaya keduanya lolos pemeriksaan pertama. */
+function qrisMenungguDuaPermintaan() {
+  const pembayaranQris = qrisKodeUnik(123);
+  const terbitkan = pembayaranQris.buatQris.getMockImplementation()!;
   let lepaskan = () => {};
   const keduanyaMeminta = new Promise<void>((r) => (lepaskan = r));
-  qrispy.buatQris.mockImplementation(async (permintaan) => {
-    if (qrispy.buatQris.mock.calls.length === 2) lepaskan();
+  pembayaranQris.buatQris.mockImplementation(async (permintaan) => {
+    if (pembayaranQris.buatQris.mock.calls.length === 2) lepaskan();
     await keduanyaMeminta;
     return terbitkan(permintaan);
   });
-  return qrispy;
+  return pembayaranQris;
 }
 
 describe("buatPesanan dengan Voucher yang diterima (PRD §5.5, §8.3, UAT-H1)", () => {
-  it("HEMAT5 untuk Netflix Premium 1 Bulan: Qrispy diminta Rp 45.000, dan Pesanan mencatat Voucher, potongan Rp 5.000, dan Total bayar Rp 45.123", async () => {
+  it("HEMAT5 untuk Netflix Premium 1 Bulan: Saya Bayar diminta Rp 45.000, dan Pesanan mencatat Voucher, potongan Rp 5.000, dan Total bayar Rp 45.123", async () => {
     const hemat5 = await voucherBaru("HEMAT");
     const email = emailUnik();
-    const qrispy = qrispyKodeUnik(123);
+    const pembayaranQris = qrisKodeUnik(123);
 
     const hasil = await buatPesanan(
       { varianId: netflix1Bulan, email, kodeVoucher: hemat5.kode },
-      { qrispy },
+      { pembayaranQris },
     );
 
     expect(hasil).toEqual({ hasil: "dibuat", tautan: expect.any(String) });
-    expect(qrispy.buatQris).toHaveBeenCalledExactlyOnceWith(
+    expect(pembayaranQris.buatQris).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ amount: 45000 }),
     );
     expect(await pesananDenganEmail(email)).toMatchObject([
@@ -174,7 +174,7 @@ describe("buatPesanan dengan Voucher yang diterima (PRD §5.5, §8.3, UAT-H1)", 
         email,
         kodeVoucher: ` ${hemat10.kode.toLowerCase()} `,
       },
-      { qrispy: qrispyKodeUnik(77) },
+      { pembayaranQris: qrisKodeUnik(77) },
     );
 
     expect(hasil.hasil).toBe("dibuat");
@@ -193,7 +193,7 @@ describe("buatPesanan dengan Voucher yang diterima (PRD §5.5, §8.3, UAT-H1)", 
     const hemat5 = await voucherBaru("HEMAT");
     const hasil = await buatPesanan(
       { varianId: netflix1Bulan, email: emailUnik(), kodeVoucher: hemat5.kode },
-      { qrispy: qrispyKodeUnik(123) },
+      { pembayaranQris: qrisKodeUnik(123) },
     );
     if (hasil.hasil !== "dibuat") throw new Error(hasil.hasil);
 
@@ -209,15 +209,15 @@ describe("buatPesanan dengan Voucher yang diterima (PRD §5.5, §8.3, UAT-H1)", 
 
   it("checkout tanpa kode voucher tetap membuat Pesanan tanpa Voucher dan tanpa potongan", async () => {
     const email = emailUnik();
-    const qrispy = qrispyKodeUnik(123);
+    const pembayaranQris = qrisKodeUnik(123);
 
     const hasil = await buatPesanan(
       { varianId: netflix1Bulan, email, kodeVoucher: "  " },
-      { qrispy },
+      { pembayaranQris },
     );
 
     expect(hasil.hasil).toBe("dibuat");
-    expect(qrispy.buatQris).toHaveBeenCalledExactlyOnceWith(
+    expect(pembayaranQris.buatQris).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ amount: 50000 }),
     );
     expect(await pesananDenganEmail(email)).toMatchObject([
@@ -246,7 +246,7 @@ describe("buatPesanan dengan Voucher yang diterima (PRD §5.5, §8.3, UAT-H1)", 
         kodeVoucher: member20.kode,
         member: true,
       },
-      { qrispy: qrispyKodeUnik(123) },
+      { pembayaranQris: qrisKodeUnik(123) },
     );
 
     expect(hasil.hasil).toBe("dibuat");
@@ -321,15 +321,15 @@ describe("buatPesanan dengan Voucher yang ditolak (PRD §8.7 ▶ Keputusan 2026-
     it(`${nama} ditolak dengan "${pesan}", tanpa QRIS maupun Pesanan`, async () => {
       const { kode, varianId } = await siapkan();
       const email = emailUnik();
-      const qrispy = qrispyKodeUnik(123);
+      const pembayaranQris = qrisKodeUnik(123);
 
       const hasil = await buatPesanan(
         { varianId, email, kodeVoucher: kode },
-        { qrispy },
+        { pembayaranQris },
       );
 
       expect(hasil).toEqual({ hasil: "voucher-ditolak", alasan, pesan });
-      expect(qrispy.buatQris).not.toHaveBeenCalled();
+      expect(pembayaranQris.buatQris).not.toHaveBeenCalled();
       expect(await pesananDenganEmail(email)).toEqual([]);
     });
   }
@@ -342,10 +342,10 @@ describe("buatPesanan dengan Voucher yang ditolak (PRD §8.7 ▶ Keputusan 2026-
     const email = emailUnik();
     const pertama = await buatPesanan(
       { varianId: netflix1Bulan, email },
-      { qrispy: qrispyKodeUnik(123) },
+      { pembayaranQris: qrisKodeUnik(123) },
     );
     if (pertama.hasil !== "dibuat") throw new Error(pertama.hasil);
-    const qrispy = qrispyKodeUnik(123);
+    const pembayaranQris = qrisKodeUnik(123);
 
     const hasil = await buatPesanan(
       {
@@ -354,14 +354,14 @@ describe("buatPesanan dengan Voucher yang ditolak (PRD §8.7 ▶ Keputusan 2026-
         kodeVoucher: lama.kode,
         tautanDiBrowser: [pertama.tautan],
       },
-      { qrispy },
+      { pembayaranQris },
     );
 
     expect(hasil).toEqual({
       hasil: "pesanan-menunggu-di-browser-ini",
       tautan: pertama.tautan,
     });
-    expect(qrispy.buatQris).not.toHaveBeenCalled();
+    expect(pembayaranQris.buatQris).not.toHaveBeenCalled();
   });
 
   it('email yang sudah memakai Voucher ber-Batas per email 1 ditolak dengan "Anda sudah memakai voucher ini"', async () => {
@@ -369,10 +369,10 @@ describe("buatPesanan dengan Voucher yang ditolak (PRD §8.7 ▶ Keputusan 2026-
     const email = emailUnik();
     const pertama = await buatPesanan(
       { varianId: netflix1Bulan, email, kodeVoucher: hemat5.kode },
-      { qrispy: qrispyKodeUnik(123) },
+      { pembayaranQris: qrisKodeUnik(123) },
     );
     if (pertama.hasil !== "dibuat") throw new Error(pertama.hasil);
-    await batalkanPesanan(pertama.tautan, { qrispy: qrispyKodeUnik(123) });
+    await batalkanPesanan(pertama.tautan);
     // Pesanan Selesai dengan Voucher itu, seperti Pesanan Selesai member@miwe.example di UAT-H4 langkah 5.
     await db
       .update(pesanan)
@@ -385,7 +385,7 @@ describe("buatPesanan dengan Voucher yang ditolak (PRD §8.7 ▶ Keputusan 2026-
         email: email.toUpperCase(),
         kodeVoucher: hemat5.kode,
       },
-      { qrispy: qrispyKodeUnik(123) },
+      { pembayaranQris: qrisKodeUnik(123) },
     );
 
     expect(hasil).toEqual({
@@ -397,15 +397,15 @@ describe("buatPesanan dengan Voucher yang ditolak (PRD §8.7 ▶ Keputusan 2026-
 });
 
 describe("buatPesanan dengan Kuota voucher (PRD §8.5, UAT-H4)", () => {
-  it('dua checkout bersamaan dengan Voucher berkuota 1: tepat satu Pesanan memakai Voucher itu, yang lain ditolak dengan "Kuota voucher habis" dan QRIS-nya dibatalkan', async () => {
+  it('dua checkout bersamaan dengan Voucher berkuota 1: tepat satu Pesanan memakai Voucher itu, yang lain ditolak dengan "Kuota voucher habis" tanpa pembatalan tagihan melalui jaringan', async () => {
     const satukali = await voucherBaru("SATUKALI", { kuotaVoucher: 1 });
-    const qrispy = qrispyMenungguDuaPermintaan();
+    const pembayaranQris = qrisMenungguDuaPermintaan();
 
     const hasil = await Promise.all(
       [emailUnik(), emailUnik()].map((email) =>
         buatPesanan(
           { varianId: netflix1Bulan, email, kodeVoucher: satukali.kode },
-          { qrispy },
+          { pembayaranQris },
         ),
       ),
     );
@@ -424,13 +424,8 @@ describe("buatPesanan dengan Kuota voucher (PRD §8.5, UAT-H4)", () => {
       .from(pesanan)
       .where(eq(pesanan.voucherId, satukali.id));
     expect(dipakai).toHaveLength(1);
-    const semuaQris = await Promise.all(
-      qrispy.buatQris.mock.results.map((r) => r.value),
-    );
-    const qrisDitolak = semuaQris.find((q) => q.qrisId !== dipakai[0].qrisId);
-    expect(qrispy.batalkanQris).toHaveBeenCalledExactlyOnceWith(
-      qrisDitolak?.qrisId,
-    );
+    expect(pembayaranQris.buatQris).toHaveBeenCalledTimes(2);
+    expect(pembayaranQris.batalkanQris).not.toHaveBeenCalled();
   });
 
   it("setelah Pesanan yang memakai SATUKALI Dibatalkan, kuotanya kembali dan Pembeli lain bisa memakainya", async () => {
@@ -441,14 +436,14 @@ describe("buatPesanan dengan Kuota voucher (PRD §8.5, UAT-H4)", () => {
         email: emailUnik(),
         kodeVoucher: satukali.kode,
       },
-      { qrispy: qrispyKodeUnik(123) },
+      { pembayaranQris: qrisKodeUnik(123) },
     );
     if (pertama.hasil !== "dibuat") throw new Error(pertama.hasil);
     const emailB = emailUnik();
     expect(
       await buatPesanan(
         { varianId: netflix1Bulan, email: emailB, kodeVoucher: satukali.kode },
-        { qrispy: qrispyKodeUnik(123) },
+        { pembayaranQris: qrisKodeUnik(123) },
       ),
     ).toEqual({
       hasil: "voucher-ditolak",
@@ -456,10 +451,10 @@ describe("buatPesanan dengan Kuota voucher (PRD §8.5, UAT-H4)", () => {
       pesan: "Kuota voucher habis",
     });
 
-    await batalkanPesanan(pertama.tautan, { qrispy: qrispyKodeUnik(123) });
+    await batalkanPesanan(pertama.tautan);
     const hasil = await buatPesanan(
       { varianId: netflix1Bulan, email: emailB, kodeVoucher: satukali.kode },
-      { qrispy: qrispyKodeUnik(123) },
+      { pembayaranQris: qrisKodeUnik(123) },
     );
 
     expect(hasil.hasil).toBe("dibuat");
@@ -474,11 +469,11 @@ describe("buatPesanan dengan Kuota voucher (PRD §8.5, UAT-H4)", () => {
   it("bila potongan Voucher berubah setelah QRIS diminta, QRIS itu dibatalkan dan Pesanan dibuat dengan potongan dan QRIS yang baru", async () => {
     const hemat5 = await voucherBaru("HEMAT");
     const email = emailUnik();
-    const qrispy = qrispyKodeUnik(123);
-    const terbitkan = qrispy.buatQris.getMockImplementation()!;
-    qrispy.buatQris.mockImplementation(async (permintaan) => {
+    const pembayaranQris = qrisKodeUnik(123);
+    const terbitkan = pembayaranQris.buatQris.getMockImplementation()!;
+    pembayaranQris.buatQris.mockImplementation(async (permintaan) => {
       // Admin mengubah nominal Voucher saat QRIS pertama sedang dibuat.
-      if (qrispy.buatQris.mock.calls.length === 1) {
+      if (pembayaranQris.buatQris.mock.calls.length === 1) {
         await db
           .update(voucher)
           .set({ nilai: 7000 })
@@ -489,19 +484,17 @@ describe("buatPesanan dengan Kuota voucher (PRD §8.5, UAT-H4)", () => {
 
     const hasil = await buatPesanan(
       { varianId: netflix1Bulan, email, kodeVoucher: hemat5.kode },
-      { qrispy },
+      { pembayaranQris },
     );
 
     expect(hasil.hasil).toBe("dibuat");
-    expect(qrispy.buatQris.mock.calls.map(([p]) => p.amount)).toEqual([
+    expect(pembayaranQris.buatQris.mock.calls.map(([p]) => p.amount)).toEqual([
       45000, 43000,
     ]);
-    const [qrisPertama, qrisKedua] = await Promise.all(
-      qrispy.buatQris.mock.results.map((r) => r.value),
+    const [, qrisKedua] = await Promise.all(
+      pembayaranQris.buatQris.mock.results.map((r) => r.value),
     );
-    expect(qrispy.batalkanQris).toHaveBeenCalledExactlyOnceWith(
-      qrisPertama.qrisId,
-    );
+    expect(pembayaranQris.batalkanQris).not.toHaveBeenCalled();
     expect(await pesananDenganEmail(email)).toMatchObject([
       { qrisId: qrisKedua.qrisId, potonganVoucher: 7000, totalBayar: 43123 },
     ]);
@@ -514,12 +507,12 @@ describe("pembayaran telat untuk Pesanan dengan Voucher (PRD §5.9, §8.6)", () 
     const email = emailUnik();
     const hasil = await buatPesanan(
       { varianId: netflix1Bulan, email, kodeVoucher: hemat5.kode },
-      { qrispy: qrispyKodeUnik(123) },
+      { pembayaranQris: qrisKodeUnik(123) },
     );
     if (hasil.hasil !== "dibuat") throw new Error(hasil.hasil);
     const [{ id, qrisId }] = await pesananDenganEmail(email);
     await prosesKedaluwarsaPesanan(id, {
-      qrispy: qrispyTiruan,
+      pembayaranQris: sayaBayarTiruan,
       sekarang: new Date("2026-11-11T10:15:00+07:00"),
     });
 

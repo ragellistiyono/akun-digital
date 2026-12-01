@@ -10,8 +10,8 @@ import { itemStok, pesanan, produk, varian } from "./db/schema";
 import { unggahFotoProduk } from "./foto-produk";
 import { buatPesanan } from "./pesanan";
 import { hapusProduk } from "./produk";
-import type { Qrispy } from "./qrispy";
-import { qrispyTiruan } from "./qrispy-tiruan";
+import type { PembayaranQris } from "./pembayaran-qris";
+import { sayaBayarTiruan } from "./sayabayar-tiruan";
 import { sisipkanProduk } from "./uji-katalog";
 import { checkoutTertahan, selesaiDalam, sisipkanPesanan } from "./uji-pesanan";
 import { adaBerkasBerisi, pngUnik } from "./uji-unggahan";
@@ -186,11 +186,11 @@ describe("hapusProduk", () => {
     });
   });
 
-  it("Produk dihapus saat checkout sudah lolos pemeriksaan stok dan menunggu QRIS: checkout ditolak karena Produk tidak dijual, tanpa Pesanan, dan QRIS-nya dibatalkan", async () => {
+  it("Produk dihapus saat checkout sudah lolos pemeriksaan stok dan menunggu QRIS: checkout ditolak karena Produk tidak dijual, tanpa Pesanan, tanpa pembatalan tagihan melalui jaringan", async () => {
     const { produkId, satuBulan, tigaBulan } = await netflixPremium();
     const email = `budi-${randomUUID()}@example.test`;
     let hapus: ReturnType<typeof hapusProduk> | undefined;
-    const qrispy: Qrispy = {
+    const pembayaranQris: PembayaranQris = {
       buatQris: async ({ amount }) => {
         hapus = hapusProduk(produkId);
         await hapus;
@@ -204,15 +204,15 @@ describe("hapusProduk", () => {
         };
       },
       batalkanQris: vi.fn(async () => {}),
-      cekStatusQris: qrispyTiruan.cekStatusQris,
+      cekStatusQris: sayaBayarTiruan.cekStatusQris,
     };
 
     expect(
-      await buatPesanan({ varianId: satuBulan, email }, { qrispy }),
+      await buatPesanan({ varianId: satuBulan, email }, { pembayaranQris }),
     ).toEqual({ hasil: "tidak-dijual" });
 
     expect(await hapus).toEqual({ hasil: "dihapus" });
-    expect(qrispy.batalkanQris).toHaveBeenCalledOnce();
+    expect(pembayaranQris.batalkanQris).not.toHaveBeenCalled();
     expect(
       await db.select().from(pesanan).where(eq(pesanan.email, email)),
     ).toEqual([]);

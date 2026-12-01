@@ -1,4 +1,4 @@
-// Pesanan (PRD §5.1, §5.5, §6.2, §9.6) beserta QRIS-nya dari Qrispy (ADR-0004) dan Item stok yang
+// Pesanan (PRD §5.1, §5.5, §6.2, §9.6) beserta QRIS dari Saya Bayar dan Item stok yang
 // ditahannya (PRD §5.3) atau dikirim kepadanya (PRD §6.1). Aturan Total bayar dan pemeriksaan nominal QRIS
 // ada di src/domain/total-bayar.ts; bentuk Nomor Pesanan ada di src/domain/nomor-pesanan.ts; Stok Varian
 // ada di src/domain/stok-varian.ts; kapan dan bagaimana Item stok Terkirim tampil ada di
@@ -9,7 +9,7 @@
 // di src/domain/produk-gratis.ts.
 import { randomBytes } from "node:crypto";
 
-import { and, DrizzleQueryError, eq, gte, lt, sql } from "drizzle-orm";
+import { and, DrizzleQueryError, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import postgres from "postgres";
 import { z } from "zod";
 
@@ -63,7 +63,11 @@ import {
   jadwalkanKedaluwarsaPesanan,
 } from "./pekerjaan-latar";
 import { nilaiVoucherCheckout } from "./penilaian-voucher";
-import { qrispyAktif, type QrisBaru, type Qrispy } from "./qrispy";
+import {
+  pembayaranQrisAktif,
+  type QrisBaru,
+  type PembayaranQris,
+} from "./pembayaran-qris";
 
 /** Potongan voucher Pesanan tanpa Voucher, dan Perkiraan bayar di form Checkout sebelum Voucher dipakai. */
 const POTONGAN_VOUCHER_TANPA_VOUCHER = 0;
@@ -96,27 +100,30 @@ const tautanPesananAcak = () => randomBytes(32).toString("base64url");
 /** Bentuk Tautan Pesanan, yaitu 32 byte acak dalam base64url, untuk memvalidasi tautan dari URL. */
 export const TautanPesanan = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 
+/** Nomor Pesanan sendiri tidak memberi akses ke Tautan Pesanan. */
+export async function bacaTautanKembaliPesanan(
+  nomor: string,
+  tautanBrowser: string[],
+) {
+  if (!tautanBrowser.length) return null;
+  const [cocok] = await db
+    .select({ tautan: pesanan.tautan })
+    .from(pesanan)
+    .where(
+      and(
+        eq(pesanan.nomorPesanan, nomor),
+        inArray(pesanan.tautan, tautanBrowser),
+      ),
+    );
+  return cocok?.tautan ?? null;
+}
+
 /** Apakah penulisan ditolak indeks unik Nomor Pesanan, karena nomor acaknya sudah dipakai Pesanan lain. */
 const nomorSudahDipakai = (galat: unknown) =>
   galat instanceof DrizzleQueryError &&
   galat.cause instanceof postgres.PostgresError &&
   galat.cause.code === "23505" &&
   galat.cause.constraint_name === "pesanan_nomor_pesanan_unik";
-
-/**
- * Membatalkan QRIS yang tidak jadi dipakai. Bila pembatalannya gagal, checkout tetap gagal seperti
- * semula; QRIS itu tidak tertaut ke Pesanan mana pun dan kedaluwarsa sendiri setelah 15 menit.
- */
-async function batalkanQrisTakTerpakai(qrispy: Qrispy, qris: QrisBaru) {
-  try {
-    await qrispy.batalkanQris(qris.qrisId);
-  } catch (galat) {
-    console.error(
-      `QRIS ${qris.qrisId} tidak jadi dipakai, tetapi pembatalannya di Qrispy gagal. QRIS itu tidak tertaut ke Pesanan mana pun.`,
-      galat,
-    );
-  }
-}
 
 /**
  * Varian yang bisa dibeli, yaitu Varian aktif dari Produk aktif (PRD §3.7), atau undefined. Produk dan Kategori
@@ -513,30 +520,31 @@ const kodeVoucherDiisi = (kode: string | null) =>
  *   login sebagai Member). Voucher yang ditolak menolak checkout dengan pesan penolakannya, tanpa QRIS maupun
  *   Pesanan; Pesanan tidak pernah dibuat tanpa Voucher bila kodenya diisi (PRD §8.7 ▶ Keputusan 2026-11-17).
  * - Harga jual, Harga modal Varian (null bila belum ada, PRD §14.1), dan potongan voucher dicatat saat
- *   checkout, beserta id dan kode Voucher yang dipakai. Qrispy diminta Harga jual − potongan voucher. Kode
- *   unik, Total bayar, waktu kedaluwarsa, dan gambar QR diambil dari QRIS yang diterbitkan Qrispy, dengan
- *   Nomor Pesanan sebagai payment_reference.
- * - Bila Qrispy gagal, atau nominal QRIS-nya tidak cocok (periksaTagihanQris), QRIS itu dibatalkan dan
- *   tidak ada Pesanan yang tersisa.
+ *   checkout, beserta id dan kode Voucher yang dipakai. Saya Bayar diminta Harga jual − potongan voucher.
+ *   Nomor Pesanan dicantumkan pada deskripsi tagihan. Kode unik, Total bayar, waktu kedaluwarsa, dan gambar
+ *   QR bersumber dari tagihan itu.
+ * - Bila tagihan gagal dibuat atau nominal QRIS tidak cocok (periksaTagihanQris), tidak ada Pesanan
+ *   tersimpan. Tagihan yang terlanjur terbit tidak diperlihatkan kepada Pembeli dan kedaluwarsa sendiri.
  * - Pesanan, baris pertama Riwayat status Pesanan, Penahanan seluruh jumlah Item stok Tersedia dari Varian itu
  *   (PRD §5.3), dan pekerjaan kedaluwarsa pada waktu kedaluwarsa QRIS-nya (PRD §5.8) ditulis dalam satu
  *   transaksi. Item stok Ditahan mencatat Pesanan yang menahannya.
  * - Di dalam transaksi itu, pemeriksaan checkout diulang sebelum Item stok ditahan. Checkout bersamaan dengan
  *   email yang sama menulis transaksinya satu per satu, dan Voucher yang dipakai dikunci, sehingga checkout
  *   bersamaan yang berebut sisa Kuota voucher atau Batas per email menghasilkan paling banyak satu Pesanan
- *   yang memakai Voucher itu (PRD §8.5). Yang kalah membatalkan QRIS-nya, tanpa Pesanan.
- * - Bila Item stok terakhirnya sudah ditahan checkout lain setelah QRIS terbit, QRIS itu dibatalkan dan
- *   checkout ditolak karena stok habis, tanpa Pesanan.
+ *   yang memakai Voucher itu (PRD §8.5). Yang kalah tidak membuat Pesanan.
+ * - Bila Item stok terakhirnya sudah ditahan checkout lain setelah QRIS terbit, checkout ditolak
+ *   karena stok habis, tanpa Pesanan.
  * - Bila Nomor Pesanan acaknya sudah dipakai Pesanan lain, atau Voucher yang dipakai berubah potongannya
- *   setelah QRIS diminta, QRIS-nya dibatalkan, lalu pemeriksaan, nomor, dan QRIS dibuat ulang.
+ *   setelah QRIS diminta, pemeriksaan, nomor, dan QRIS dibuat ulang.
  *
- * Adaptor Qrispy dan pembuat Nomor Pesanan bisa diganti untuk test.
+ * Adaptor pembayaran QRIS dan pembuat Nomor Pesanan bisa diganti untuk test.
  */
 export async function buatPesanan(
   {
     varianId,
     jumlah = 1,
     email,
+    namaPembeli,
     tautanDiBrowser = [],
     kodeVoucher = null,
     member = false,
@@ -544,14 +552,15 @@ export async function buatPesanan(
     varianId: string;
     jumlah?: number;
     email: string;
+    namaPembeli?: string;
     tautanDiBrowser?: readonly string[];
     kodeVoucher?: string | null;
     member?: boolean;
   },
   {
-    qrispy = qrispyAktif(),
+    pembayaranQris = pembayaranQrisAktif(),
     buatNomorPesanan = nomorPesananAcak,
-  }: { qrispy?: Qrispy; buatNomorPesanan?: () => string } = {},
+  }: { pembayaranQris?: PembayaranQris; buatNomorPesanan?: () => string } = {},
 ): Promise<HasilBuatPesanan> {
   const kode = kodeVoucherDiisi(kodeVoucher);
 
@@ -579,9 +588,11 @@ export async function buatPesanan(
 
     let qris: QrisBaru;
     try {
-      qris = await qrispy.buatQris({
+      qris = await pembayaranQris.buatQris({
         amount: nominal,
         paymentReference: nomor,
+        emailPembeli: email,
+        ...(namaPembeli && { namaPembeli }),
       });
     } catch (galat) {
       console.error(`QRIS untuk Pesanan ${nomor} gagal dibuat.`, galat);
@@ -599,7 +610,6 @@ export async function buatPesanan(
       console.error(
         `QRIS ${qris.qrisId} untuk Pesanan ${nomor} ditolak: ${tagihan.alasan}.`,
       );
-      await batalkanQrisTakTerpakai(qrispy, qris);
       return QRIS_GAGAL;
     }
 
@@ -680,14 +690,12 @@ export async function buatPesanan(
         return { hasil: "dibuat", tautan } as const;
       });
     } catch (galat) {
-      await batalkanQrisTakTerpakai(qrispy, qris);
       if (nomorSudahDipakai(galat) && percobaan < BATAS_PERCOBAAN_NOMOR) {
         continue;
       }
       throw galat;
     }
     if (hasil.hasil === "dibuat") return hasil;
-    await batalkanQrisTakTerpakai(qrispy, qris);
     if (hasil.hasil !== TAGIHAN_BERUBAH.hasil) return hasil;
     if (percobaan >= BATAS_PERCOBAAN_NOMOR) {
       console.error(

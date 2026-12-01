@@ -11,7 +11,7 @@ function status(teks: string): StatusPesanan {
   return dikenal;
 }
 
-// PRD §5.7 dan §5.9: hasil kabar pembayaran dari Qrispy, yaitu status baru Pesanan dan perubahan Item
+// PRD §5.7 dan §5.9: hasil kabar pembayaran dari Saya Bayar, yaitu status baru Pesanan dan perubahan Item
 // stok-nya. Kabar berulang tidak mengubah apa pun.
 describe("hasilKabarPembayaran", () => {
   it.each(golden.kasus)("$nama", ({ input, output }) => {

@@ -7,7 +7,7 @@ import { db, koneksi } from "./db";
 import { itemStok, pesanan, varian } from "./db/schema";
 import { tempelItemStokVarian } from "./item-stok";
 import { buatPesanan } from "./pesanan";
-import { qrispyTiruan } from "./qrispy-tiruan";
+import { sayaBayarTiruan } from "./sayabayar-tiruan";
 import { sisipkanProduk } from "./uji-katalog";
 import { checkoutTertahan, selesaiDalam, sisipkanPesanan } from "./uji-pesanan";
 import { daftarVarian, hapusVarian, tambahVarian, ubahVarian } from "./varian";
@@ -150,12 +150,12 @@ async function hargaModalPesanan(...id: string[]) {
   );
 }
 
-/** Checkout Varian itu lewat buatPesanan dengan Qrispy tiruan. Hasilnya id Pesanan barunya. */
+/** Checkout Varian itu lewat buatPesanan dengan Saya Bayar tiruan. Hasilnya id Pesanan barunya. */
 async function checkout(varianId: string) {
   const email = `budi-${randomUUID()}@example.test`;
   const hasil = await buatPesanan(
     { varianId, email },
-    { qrispy: qrispyTiruan },
+    { pembayaranQris: sayaBayarTiruan },
   );
   expect(hasil.hasil).toBe("dibuat");
   const [{ id }] = await db

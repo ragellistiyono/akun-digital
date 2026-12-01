@@ -17,11 +17,7 @@ import {
   prosesKabarPembayaran,
 } from "@/server/kabar-pembayaran";
 import { buatPesanan } from "@/server/pesanan";
-import {
-  bayarQrisTiruan,
-  qrispyTiruan,
-  tolakPembatalanTiruan,
-} from "@/server/qrispy-tiruan";
+import { bayarQrisTiruan, sayaBayarTiruan } from "@/server/sayabayar-tiruan";
 import { sisipkanProduk } from "@/server/uji-katalog";
 import { kolomQris, sisipkanPesanan } from "@/server/uji-pesanan";
 
@@ -29,9 +25,9 @@ import golden from "../../../../../../tests/golden/transisi-status-pesanan.json"
 
 import { aksiBatalkanPesanan } from "./aksi";
 
-// Test integrasi Server Action pembatalan dengan database app_test dan Qrispy tiruan dari .env.ci
-// (QRISPY_MODE=tiruan). Pesanan Menunggu Pembayaran dibuat lewat checkout, sehingga QRIS-nya diterbitkan
-// Qrispy tiruan dan satu Item stok-nya ditahan. Data Produknya bertanda [CONTOH].
+// Test integrasi Server Action pembatalan dengan database app_test dan Saya Bayar tiruan dari .env.ci
+// (SAYABAYAR_MODE=tiruan). Pesanan Menunggu Pembayaran dibuat lewat checkout, sehingga QRIS-nya diterbitkan
+// Saya Bayar tiruan dan satu Item stok-nya ditahan. Data Produknya bertanda [CONTOH].
 afterAll(async () => {
   await koneksi.end();
 });
@@ -155,90 +151,38 @@ describe("pembatalan oleh Pembeli (PRD §5.8)", () => {
       { status: "Menunggu Pembayaran", pelaku: "Pembeli" },
       { status: "Dibatalkan", pelaku: "Pembeli" },
     ]);
-    // QRIS-nya ikut dibatalkan di Qrispy.
-    expect(await qrispyTiruan.cekStatusQris(dipesan.qrisId)).toEqual({
-      paymentStatus: "cancelled",
+    // Toko tidak mengubah tagihan pada penyedia.
+    expect(await sayaBayarTiruan.cekStatusQris(dipesan.qrisId)).toEqual({
+      paymentStatus: "pending",
     });
   });
 
-  // PRD §5.8: bila Qrispy menolak pembatalan karena tagihannya sudah dibayar, Pesanan diproses sebagai
-  // sudah dibayar lewat pemroses kabar pembayaran. Pembeli kembali ke Tautan Pesanan dengan tanda
-  // pembatalan sudah dibayar, supaya Halaman Pesanan Selesai menampilkan pesan penjelasnya (issue T20-b).
-  it("bila Qrispy tiruan menolak pembatalan dan status QRIS paid, Pesanan diproses sebagai sudah dibayar dan menjadi Selesai", async () => {
+  it("kabar yang baru diproses sesudah pembatalan lokal memakai alur pembayaran terlambat", async () => {
     const varianId = await netflixSatuBulan(10);
     const dipesan = await checkout(varianId);
-    // Pembeli sudah membayar sebelum menekan Batalkan, jadi Qrispy tiruan menolak pembatalannya.
-    bayarQrisTiruan({ qrisId: dipesan.qrisId, amount: dipesan.totalBayar });
+    const cek = vi.spyOn(sayaBayarTiruan, "cekStatusQris");
+    const batal = vi.spyOn(sayaBayarTiruan, "batalkanQris");
 
     expect(await tekanBatalkan(dipesan.tautan)).toEqual({
-      alamat: `/pesanan/${dipesan.tautan}?pembatalan=sudah-dibayar`,
+      alamat: "/pesanan/" + dipesan.tautan,
     });
+    expect(await statusPesanan(dipesan.id)).toBe("Dibatalkan");
+    expect(cek).not.toHaveBeenCalled();
+    expect(batal).not.toHaveBeenCalled();
+    expect((await bacaStokVarian(varianId)).stokVarian).toBe(10);
 
+    await prosesKabarPembayaran({
+      qrisId: dipesan.qrisId,
+      nominalDiterima: dipesan.totalBayar,
+      waktuBayar: new Date(),
+    });
     expect(await statusPesanan(dipesan.id)).toBe("Selesai");
     expect(await itemStokPesanan(dipesan.id)).toEqual([{ status: "Terkirim" }]);
-    expect((await bacaStokVarian(varianId)).stokVarian).toBe(9);
-    expect(await riwayat(dipesan.id)).toEqual([
-      { status: "Menunggu Pembayaran", pelaku: "Pembeli" },
-      { status: "Selesai", pelaku: "Qrispy" },
-    ]);
-  });
-
-  it("bila Qrispy tiruan menolak pembatalan dan status QRIS pending, Pesanan tetap Menunggu Pembayaran dan Pembeli melihat pesan gagal", async () => {
-    const varianId = await netflixSatuBulan(10);
-    const dipesan = await checkout(varianId);
-    tolakPembatalanTiruan(dipesan.qrisId);
-    vi.spyOn(console, "error").mockImplementation(() => {});
-
-    expect(await tekanBatalkan(dipesan.tautan)).toEqual({
-      keadaan: {
-        galat:
-          "Pesanan belum bisa dibatalkan karena Qrispy belum membatalkan QRIS-nya, jadi Pesanan masih Menunggu Pembayaran. Tekan Batalkan sekali lagi untuk mencoba lagi.",
-      },
-    });
-
-    expect(await statusPesanan(dipesan.id)).toBe("Menunggu Pembayaran");
-    expect(await itemStokPesanan(dipesan.id)).toEqual([{ status: "Ditahan" }]);
-    expect((await bacaStokVarian(varianId)).stokVarian).toBe(9);
-    expect(await riwayat(dipesan.id)).toEqual([
-      { status: "Menunggu Pembayaran", pelaku: "Pembeli" },
-    ]);
-  });
-
-  // ADR-0004: bila permintaan pembatalan gagal tetapi QRIS-nya ternyata sudah cancelled atau expired di
-  // Qrispy, Pesanan tetap menjadi Dibatalkan.
-  it("bila Qrispy tiruan menolak pembatalan dan QRIS-nya sudah cancelled, Pesanan menjadi Dibatalkan dan Item stok-nya kembali Tersedia", async () => {
-    const varianId = await netflixSatuBulan(10);
-    const dipesan = await checkout(varianId);
-    // QRIS-nya sudah dibatalkan di Qrispy, misalnya oleh permintaan sebelumnya yang jawabannya hilang.
-    await qrispyTiruan.batalkanQris(dipesan.qrisId);
-    tolakPembatalanTiruan(dipesan.qrisId);
-    vi.spyOn(console, "error").mockImplementation(() => {});
-
-    expect(await tekanBatalkan(dipesan.tautan)).toEqual({
-      alamat: `/pesanan/${dipesan.tautan}`,
-    });
-
-    expect(await statusPesanan(dipesan.id)).toBe("Dibatalkan");
-    expect((await bacaStokVarian(varianId)).stokVarian).toBe(10);
     expect(await riwayat(dipesan.id)).toEqual([
       { status: "Menunggu Pembayaran", pelaku: "Pembeli" },
       { status: "Dibatalkan", pelaku: "Pembeli" },
+      { status: "Selesai", pelaku: "Saya Bayar" },
     ]);
-  });
-
-  it("bila Qrispy tiruan menolak pembatalan dan QRIS-nya sudah expired, Pesanan menjadi Dibatalkan", async () => {
-    const varianId = await netflixSatuBulan(10);
-    const dipesan = await checkout(varianId);
-    tolakPembatalanTiruan(dipesan.qrisId);
-    vi.spyOn(qrispyTiruan, "cekStatusQris").mockResolvedValueOnce({
-      paymentStatus: "expired",
-    });
-    vi.spyOn(console, "error").mockImplementation(() => {});
-
-    await tekanBatalkan(dipesan.tautan);
-
-    expect(await statusPesanan(dipesan.id)).toBe("Dibatalkan");
-    expect((await bacaStokVarian(varianId)).stokVarian).toBe(10);
   });
 
   it("golden memuat Pesanan Selesai sebagai Pesanan yang tidak bisa dibatalkan", () => {
@@ -247,14 +191,14 @@ describe("pembatalan oleh Pembeli (PRD §5.8)", () => {
 
   // PRD §5.8 (▶ Keputusan 2026-11-12 #99, issue T20-c): pembayarannya tercatat beberapa detik sebelum
   // "Batalkan" diproses, jadi Pesanan sudah Selesai. Pesanan itu tidak dibatalkan, dan Pembeli kembali ke
-  // Tautan Pesanan dengan tanda pembatalan sudah dibayar, sama seperti pembatalan yang ditolak Qrispy.
-  it("Pesanan yang sudah Selesai saat Batalkan diproses tidak dibatalkan, Qrispy tidak dimintai pembatalan, dan Pembeli kembali ke Tautan Pesanan dengan tanda pembatalan sudah dibayar", async () => {
+  // Tautan Pesanan dengan tanda pembatalan sudah dibayar, tanpa panggilan pembatalan ke penyedia.
+  it("Pesanan yang sudah Selesai saat Batalkan diproses tidak dibatalkan, tidak memanggil penyedia, dan Pembeli kembali ke Tautan Pesanan dengan tanda pembatalan sudah dibayar", async () => {
     const varianId = await netflixSatuBulan(10);
     const dipesan = await checkout(varianId);
     bayarQrisTiruan({ qrisId: dipesan.qrisId, amount: dipesan.totalBayar });
     await cekStatusPembayaran(dipesan.tautan);
     expect(await statusPesanan(dipesan.id)).toBe("Selesai");
-    const batalkanQris = vi.spyOn(qrispyTiruan, "batalkanQris");
+    const batalkanQris = vi.spyOn(sayaBayarTiruan, "batalkanQris");
 
     expect(await tekanBatalkan(dipesan.tautan)).toEqual({
       alamat: `/pesanan/${dipesan.tautan}?pembatalan=sudah-dibayar`,
@@ -265,32 +209,26 @@ describe("pembatalan oleh Pembeli (PRD §5.8)", () => {
     expect(await itemStokPesanan(dipesan.id)).toEqual([{ status: "Terkirim" }]);
     expect(await riwayat(dipesan.id)).toEqual([
       { status: "Menunggu Pembayaran", pelaku: "Pembeli" },
-      { status: "Selesai", pelaku: "Qrispy" },
+      { status: "Selesai", pelaku: "Saya Bayar" },
     ]);
   });
 
-  // Issue T20-c: kabar pembayarannya diproses selama Qrispy dimintai pembatalan, jadi Pesanan sudah
-  // Selesai saat toko hendak menjadikannya Dibatalkan.
-  it("Pesanan yang menjadi Selesai selama pembatalannya diproses tidak dibatalkan, dan Pembeli kembali ke Tautan Pesanan dengan tanda pembatalan sudah dibayar", async () => {
+  it("pembatalan dan kabar pembayaran bersamaan tidak menghilangkan pembayaran", async () => {
     const varianId = await netflixSatuBulan(10);
     const dipesan = await checkout(varianId);
-    vi.spyOn(qrispyTiruan, "batalkanQris").mockImplementationOnce(async () => {
-      await prosesKabarPembayaran({
+    await Promise.all([
+      tekanBatalkan(dipesan.tautan),
+      prosesKabarPembayaran({
         qrisId: dipesan.qrisId,
         nominalDiterima: dipesan.totalBayar,
         waktuBayar: new Date(),
-      });
-    });
-
-    expect(await tekanBatalkan(dipesan.tautan)).toEqual({
-      alamat: `/pesanan/${dipesan.tautan}?pembatalan=sudah-dibayar`,
-    });
-
-    expect(await statusPesanan(dipesan.id)).toBe("Selesai");
-    expect(await riwayat(dipesan.id)).toEqual([
-      { status: "Menunggu Pembayaran", pelaku: "Pembeli" },
-      { status: "Selesai", pelaku: "Qrispy" },
+      }),
     ]);
+    expect(await statusPesanan(dipesan.id)).toBe("Selesai");
+    expect(await itemStokPesanan(dipesan.id)).toEqual([{ status: "Terkirim" }]);
+    expect(
+      (await riwayat(dipesan.id)).filter(({ status }) => status === "Selesai"),
+    ).toHaveLength(1);
   });
 
   // PRD §5.8 (▶ Keputusan 2026-11-12 #99): Pesanan yang menjadi Bermasalah karena nominalnya kurang (§5.9)
@@ -304,7 +242,7 @@ describe("pembatalan oleh Pembeli (PRD §5.8)", () => {
     });
     await cekStatusPembayaran(dipesan.tautan);
     expect(await statusPesanan(dipesan.id)).toBe("Bermasalah");
-    const batalkanQris = vi.spyOn(qrispyTiruan, "batalkanQris");
+    const batalkanQris = vi.spyOn(sayaBayarTiruan, "batalkanQris");
 
     expect(await tekanBatalkan(dipesan.tautan)).toEqual({
       alamat: `/pesanan/${dipesan.tautan}`,
@@ -318,11 +256,11 @@ describe("pembatalan oleh Pembeli (PRD §5.8)", () => {
   // dibatalkan. Pembeli dikembalikan ke Tautan Pesanan, yang menampilkan statusnya saat ini. Pesanan
   // Selesai mendapat tanda pembatalan sudah dibayar dan diuji di test sebelumnya.
   it.each(STATUS_TIDAK_BISA_DIBATALKAN.filter((s) => s !== "Selesai"))(
-    "Pesanan %s tidak bisa dibatalkan: statusnya tidak berubah dan Qrispy tidak dimintai pembatalan",
+    "Pesanan %s tidak bisa dibatalkan: statusnya tidak berubah dan tidak memanggil penyedia",
     async (statusAwal) => {
       const varianId = await netflixSatuBulan(10);
       const dipesan = await sisipkanPesanan({ varianId, status: statusAwal });
-      const batalkanQris = vi.spyOn(qrispyTiruan, "batalkanQris");
+      const batalkanQris = vi.spyOn(sayaBayarTiruan, "batalkanQris");
 
       expect(await tekanBatalkan(dipesan.tautan)).toEqual({
         alamat: `/pesanan/${dipesan.tautan}`,
@@ -352,7 +290,7 @@ describe("pembatalan oleh Pembeli (PRD §5.8)", () => {
     async (_kasus, tautanSalah) => {
       const varianId = await netflixSatuBulan(10);
       const dipesan = await checkout(varianId);
-      const batalkanQris = vi.spyOn(qrispyTiruan, "batalkanQris");
+      const batalkanQris = vi.spyOn(sayaBayarTiruan, "batalkanQris");
 
       expect(await tekanBatalkan(tautanSalah(dipesan.tautan))).toEqual({
         keadaan: {

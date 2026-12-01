@@ -340,7 +340,7 @@ describe("pnpm db:seed di database kosong", () => {
           email: "MEMBER@miwe.example",
           kodeVoucher: "HEMAT5",
         },
-        { qrispy: qrispyTakTerpanggil },
+        { pembayaranQris: qrispyTakTerpanggil },
       ),
     ).toEqual({
       hasil: "voucher-ditolak",

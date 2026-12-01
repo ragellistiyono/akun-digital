@@ -5,8 +5,8 @@ import { expect, test, type Page } from "./perlengkapan-toko";
 import { eq } from "drizzle-orm";
 
 // DATABASE_URL berasal dari .env.ci yang dimuat playwright.config.ts, jadi data ini masuk ke database
-// app_test. Server e2e memakai Qrispy tiruan dari .env.ci (QRISPY_MODE=tiruan): QRIS-nya kedaluwarsa 15
-// menit setelah terbit, dan pemicu bayarnya ada di POST /api/qrispy-tiruan/bayar.
+// app_test. Server e2e memakai Saya Bayar tiruan dari .env.ci (SAYABAYAR_MODE=tiruan): QRIS-nya kedaluwarsa 15
+// menit setelah terbit, dan pemicu bayarnya ada di POST /api/sayabayar-tiruan/bayar.
 import { db } from "../src/server/db";
 import { pesanan } from "../src/server/db/schema";
 import { sisipkanProduk } from "../src/server/uji-katalog";
@@ -183,7 +183,7 @@ async function kontrasTeksKartu(page: Page) {
 
 // Issue T18: hitung mundur dihitung dari waktu kedaluwarsa QRIS yang tersimpan di Pesanan, dan
 // menggerakkan waktu senja pemandangan (DESIGN.md "Pemandangan senja").
-test("hitung mundur di kartu senja menunjukkan sisa waktu sampai waktu kedaluwarsa QRIS dari Qrispy tiruan", async ({
+test("hitung mundur di kartu senja menunjukkan sisa waktu sampai waktu kedaluwarsa QRIS dari Saya Bayar tiruan", async ({
   page,
 }) => {
   const galat: string[] = [];
@@ -196,7 +196,7 @@ test("hitung mundur di kartu senja menunjukkan sisa waktu sampai waktu kedaluwar
   const dipesan = await checkoutSampaiHalamanBayar(page);
   const kedaluwarsa = dipesan.kedaluwarsaPada.getTime();
 
-  // Tepat setelah checkout, sisa waktunya hampir 15 menit, sesuai waktu kedaluwarsa dari Qrispy tiruan.
+  // Tepat setelah checkout, sisa waktunya hampir 15 menit, sesuai waktu kedaluwarsa dari Saya Bayar tiruan.
   await expect(kartuSenja(page).locator("svg")).toBeVisible();
   const harapan = Math.ceil((kedaluwarsa - Date.now()) / 1000);
   expect(Math.abs((await detikTersisa(page)) - harapan)).toBeLessThanOrEqual(2);
@@ -296,7 +296,7 @@ test('"Simpan gambar QR" mengunduh berkas PNG berisi gambar QR Pesanan itu', asy
   expect(berkas.subarray(0, 8)).toEqual(
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
   );
-  // Gambar QR dari Qrispy yang tersimpan di Pesanan itu (data URL PNG).
+  // Gambar QR dari Saya Bayar yang tersimpan di Pesanan itu (data URL PNG).
   expect(berkas).toEqual(
     Buffer.from(
       dipesan.gambarQr.replace(/^data:image\/png;base64,/, ""),
@@ -306,14 +306,14 @@ test('"Simpan gambar QR" mengunduh berkas PNG berisi gambar QR Pesanan itu', asy
 });
 
 // Issue T18 dan PRD §5.6: begitu pembayaran masuk, halaman berpindah sendiri ke Halaman Pesanan.
-test("setelah pembayaran dipicu lewat Qrispy tiruan, halaman berpindah sendiri ke tampilan Selesai dalam 15 detik, tanpa dimuat ulang", async ({
+test("setelah pembayaran dipicu lewat Saya Bayar tiruan, halaman berpindah sendiri ke tampilan Selesai dalam 15 detik, tanpa dimuat ulang", async ({
   page,
   request,
 }) => {
   test.setTimeout(60_000);
   const dipesan = await checkoutSampaiHalamanBayar(page);
   // Pembeli memindai QR dan membayar beberapa detik setelah Halaman bayar terbuka. Status QRIS ditanyakan
-  // ke Qrispy paling sering sekali per 15 detik, dan sekali sudah ditanyakan saat halaman dibuka
+  // ke Saya Bayar paling sering sekali per 15 detik, dan sekali sudah ditanyakan saat halaman dibuka
   // (ADR-0004), jadi pembayaran yang masuk tepat saat halaman terbuka baru terbaca sekitar 15 detik
   // setelah halaman dibuka.
   await expect(kartuSenja(page).locator("svg")).toBeVisible();
@@ -324,7 +324,7 @@ test("setelah pembayaran dipicu lewat Qrispy tiruan, halaman berpindah sendiri k
   // Penanda di halaman ini hilang bila halaman dimuat ulang.
   await page.evaluate(() => Object.assign(window, { penandaHalaman: true }));
 
-  const respons = await request.post("/api/qrispy-tiruan/bayar", {
+  const respons = await request.post("/api/sayabayar-tiruan/bayar", {
     data: { qrisId: dipesan.qrisId, amount: dipesan.totalBayar },
   });
   expect(respons.status()).toBe(200);

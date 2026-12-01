@@ -4,8 +4,8 @@ import { expect, test, type Page } from "./perlengkapan-toko";
 import { asc, eq } from "drizzle-orm";
 
 // DATABASE_URL berasal dari .env.ci yang dimuat playwright.config.ts, jadi data dan pekerjaan latar ini
-// masuk ke database app_test. Pekerja pg-boss berjalan di server e2e (src/instrumentation.ts) dengan Qrispy
-// tiruan dari .env.ci (QRISPY_MODE=tiruan), yang menjawab QRIS yang belum dibayar dengan `pending`.
+// masuk ke database app_test. Pekerja pg-boss berjalan di server e2e (src/instrumentation.ts) dengan Saya Bayar
+// tiruan dari .env.ci (SAYABAYAR_MODE=tiruan), yang menjawab QRIS yang belum dibayar dengan `pending`.
 import { db } from "../src/server/db";
 import { pesanan, riwayatStatusPesanan, varian } from "../src/server/db/schema";
 import { jadwalkanKedaluwarsaPesanan } from "../src/server/pekerjaan-latar";

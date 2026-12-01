@@ -25,7 +25,7 @@ import {
 } from "@/server/db/schema";
 import { pekerjaanEmailPesananSelesai } from "@/server/pekerjaan-latar";
 import { bacaPengaturanToko } from "@/server/pengaturan-toko";
-import { qrispyTiruan } from "@/server/qrispy-tiruan";
+import { sayaBayarTiruan } from "@/server/sayabayar-tiruan";
 import { ubahSaldoOlehAdmin } from "@/server/saldo";
 import { ubahStatusMember } from "@/server/status-member";
 import { buatVoucher, type SyaratVoucher } from "@/server/voucher";
@@ -35,8 +35,8 @@ import { checkoutTertahan } from "@/server/uji-pesanan";
 
 import { aksiCheckout, aksiPakaiVoucher } from "./aksi";
 
-// Test integrasi Server Action checkout dengan database app_test dan Qrispy tiruan dari .env.ci
-// (QRISPY_MODE=tiruan). Data Produknya mengikuti persiapan bersama di docs/UAT.md, yang bertanda [CONTOH].
+// Test integrasi Server Action checkout dengan database app_test dan Saya Bayar tiruan dari .env.ci
+// (SAYABAYAR_MODE=tiruan). Data Produknya mengikuti persiapan bersama di docs/UAT.md, yang bertanda [CONTOH].
 // Cookie yang dibaca dan ditulis aksi lewat next/headers diganti dengan cookie satu browser tiruan, dan
 // header permintaannya diganti dengan cookie sesi milik pengunjung (tanpa sesi berarti Tamu).
 vi.mock("next/headers", () => ({ cookies: vi.fn(), headers: vi.fn() }));
@@ -215,7 +215,7 @@ describe("checkout (PRD §5.2)", () => {
   ] as const) {
     it(`email ${kasus} ditolak dengan pesan, dan Pesanan tidak dibuat`, async () => {
       const varianId = await netflixSatuBulan();
-      const buatQris = vi.spyOn(qrispyTiruan, "buatQris");
+      const buatQris = vi.spyOn(sayaBayarTiruan, "buatQris");
 
       const keadaan = await aksiCheckout(
         keadaanAwal(),
@@ -273,7 +273,7 @@ describe("checkout (PRD §5.2)", () => {
   it("checkout Varian dengan Stok Varian 0 ditolak dengan pesan stok habis, tanpa QRIS maupun Pesanan", async () => {
     const varianId = await netflixSatuBulan({ Tersedia: 0 });
     const email = emailUnik();
-    const buatQris = vi.spyOn(qrispyTiruan, "buatQris");
+    const buatQris = vi.spyOn(sayaBayarTiruan, "buatQris");
 
     const keadaan = await aksiCheckout(
       keadaanAwal(),
@@ -298,7 +298,7 @@ describe("checkout (PRD §5.2)", () => {
   it("checkout QRIS untuk Varian Produk gratis ditolak dengan pesan, tanpa QRIS maupun Pesanan", async () => {
     const varianId = await varianAkunUjiGratis();
     const email = emailUnik();
-    const buatQris = vi.spyOn(qrispyTiruan, "buatQris");
+    const buatQris = vi.spyOn(sayaBayarTiruan, "buatQris");
 
     const keadaan = await aksiCheckout(
       keadaanAwal(),
@@ -330,7 +330,7 @@ describe("checkout (PRD §5.2)", () => {
   it("Tamu yang checkout dengan email Member nonaktif yang ditulis huruf besar ditolak dengan pesan Member nonaktif beserta nomor WhatsApp untuk tombolnya, tanpa QRIS maupun Pesanan", async () => {
     const varianId = await netflixSatuBulan();
     const email = await memberNonaktifBaru();
-    const buatQris = vi.spyOn(qrispyTiruan, "buatQris");
+    const buatQris = vi.spyOn(sayaBayarTiruan, "buatQris");
 
     const keadaan = await aksiCheckout(
       keadaanAwal(),
@@ -392,12 +392,12 @@ describe("checkout (PRD §5.2)", () => {
     });
   });
 
-  // ADR-0004: bila Qrispy gagal, tidak ada Pesanan yang tersisa, dan Pembeli diminta mencoba lagi.
+  // ADR-0004: bila Saya Bayar gagal, tidak ada Pesanan yang tersisa, dan Pembeli diminta mencoba lagi.
   it("bila QRIS gagal dibuat, Pembeli melihat pesan untuk mencoba lagi, dan Pesanan tidak dibuat", async () => {
     const varianId = await netflixSatuBulan();
     const email = emailUnik();
-    vi.spyOn(qrispyTiruan, "buatQris").mockRejectedValueOnce(
-      new Error("Qrispy tiruan dibuat gagal: tidak menjawab"),
+    vi.spyOn(sayaBayarTiruan, "buatQris").mockRejectedValueOnce(
+      new Error("Saya Bayar tiruan dibuat gagal: tidak menjawab"),
     );
     vi.spyOn(console, "error").mockImplementation(() => {});
 
@@ -464,7 +464,7 @@ describe("checkout dengan email yang masih punya Pesanan Menunggu Pembayaran (PR
       await netflixSatuBulan(),
       email,
     );
-    const buatQris = vi.spyOn(qrispyTiruan, "buatQris");
+    const buatQris = vi.spyOn(sayaBayarTiruan, "buatQris");
 
     const tautanKedua = await checkoutSampaiDiarahkan(
       await netflixSatuBulan(),
@@ -501,8 +501,8 @@ describe("checkout dengan email yang masih punya Pesanan Menunggu Pembayaran (PR
 
   it("checkout dengan email yang sama dari browser lain ditolak dengan pesan PRD §5.4 yang memuat jam kedaluwarsa dalam WIB", async () => {
     // Contoh PRD §5.4: QRIS-nya kedaluwarsa pukul 10.15 WIB.
-    const terbitkan = qrispyTiruan.buatQris;
-    vi.spyOn(qrispyTiruan, "buatQris").mockImplementationOnce(
+    const terbitkan = sayaBayarTiruan.buatQris;
+    vi.spyOn(sayaBayarTiruan, "buatQris").mockImplementationOnce(
       async (permintaan) => ({
         ...(await terbitkan(permintaan)),
         expiredAt: new Date("2026-11-11T10:15:00+07:00"),
@@ -538,7 +538,7 @@ describe("checkout dengan email yang masih punya Pesanan Menunggu Pembayaran (PR
       const varianId = await netflixSatuBulan({ Tersedia: 1 });
       const email = emailUnik();
       const tautan = await checkoutSampaiDiarahkan(varianId, email);
-      const buatQris = vi.spyOn(qrispyTiruan, "buatQris");
+      const buatQris = vi.spyOn(sayaBayarTiruan, "buatQris");
 
       expect(await checkoutSampaiDiarahkan(varianId, email)).toBe(tautan);
       expect(buatQris).not.toHaveBeenCalled();
@@ -549,9 +549,9 @@ describe("checkout dengan email yang masih punya Pesanan Menunggu Pembayaran (PR
 
     it('checkout lagi Varian itu dari browser lain ditolak dengan pesan "… sampai pukul HH.MM WIB …", bukan pesan stok habis, tanpa QRIS baru', async () => {
       // Contoh PRD §5.4: QRIS-nya kedaluwarsa pukul 10.15 WIB.
-      const terbitkan = qrispyTiruan.buatQris;
+      const terbitkan = sayaBayarTiruan.buatQris;
       const buatQris = vi
-        .spyOn(qrispyTiruan, "buatQris")
+        .spyOn(sayaBayarTiruan, "buatQris")
         .mockImplementationOnce(async (permintaan) => ({
           ...(await terbitkan(permintaan)),
           expiredAt: new Date("2026-11-11T10:15:00+07:00"),
@@ -585,7 +585,7 @@ describe("checkout dengan email yang masih punya Pesanan Menunggu Pembayaran (PR
       const varianId = await netflixSatuBulan({ Tersedia: 1 });
       await checkoutSampaiDiarahkan(varianId, emailUnik());
       const emailLain = emailUnik();
-      const buatQris = vi.spyOn(qrispyTiruan, "buatQris");
+      const buatQris = vi.spyOn(sayaBayarTiruan, "buatQris");
 
       const keadaan = await aksiCheckout(
         keadaanAwal(),
@@ -656,7 +656,7 @@ describe("checkout dari sesi Member (PRD §5.2)", () => {
       keadaanAwal(),
       formulir({ varianId: await netflixSatuBulan(), email: emailUnik() }),
     ).catch((galat: unknown) => alamatPengalihan(galat));
-    const buatQris = vi.spyOn(qrispyTiruan, "buatQris");
+    const buatQris = vi.spyOn(sayaBayarTiruan, "buatQris");
 
     const kedua = await aksiCheckout(
       keadaanAwal(),
@@ -672,8 +672,8 @@ describe("checkout dari sesi Member (PRD §5.2)", () => {
 
   it("Member yang checkout lagi dari browser lain, dengan email lain di form, ditolak dengan pesan PRD §5.4 yang memuat jam kedaluwarsa dalam WIB", async () => {
     // Contoh PRD §5.4: QRIS-nya kedaluwarsa pukul 10.15 WIB.
-    const terbitkan = qrispyTiruan.buatQris;
-    vi.spyOn(qrispyTiruan, "buatQris").mockImplementationOnce(
+    const terbitkan = sayaBayarTiruan.buatQris;
+    vi.spyOn(sayaBayarTiruan, "buatQris").mockImplementationOnce(
       async (permintaan) => ({
         ...(await terbitkan(permintaan)),
         expiredAt: new Date("2026-11-11T10:15:00+07:00"),
@@ -773,7 +773,7 @@ describe("checkout dengan kode voucher (PRD §8)", () => {
       berakhir: new Date("2026-11-10T10:00:00+07:00"),
     });
     const email = emailUnik();
-    const buatQris = vi.spyOn(qrispyTiruan, "buatQris");
+    const buatQris = vi.spyOn(sayaBayarTiruan, "buatQris");
     const kodeDiketik = lama.kode.toLowerCase();
 
     const keadaan = await aksiCheckout(
@@ -1125,7 +1125,7 @@ describe("bayar dengan saldo (PRD §15.7)", () => {
   it("Member dengan saldo cukup membeli Uji Bayar dengan saldo: Pesanan langsung Selesai tanpa QRIS, Item stok Terkirim, saldo berkurang Rp 1.000, dan Riwayat saldo mencatat Pembelian dengan Nomor Pesanan", async () => {
     const varianId = await varianBaru("Uji Bayar", 1000);
     const member = await memberLoginDenganSaldo(5000);
-    const buatQris = vi.spyOn(qrispyTiruan, "buatQris");
+    const buatQris = vi.spyOn(sayaBayarTiruan, "buatQris");
 
     const alamat = await aksiCheckout(
       keadaanAwal(),

@@ -9,7 +9,7 @@ import {
 import { and, eq } from "drizzle-orm";
 
 // Bahan test bersama. DATABASE_URL berasal dari .env.ci yang dimuat playwright.config.ts, jadi data ini
-// masuk ke database app_test. Server e2e juga memakai Qrispy tiruan dari .env.ci (QRISPY_MODE=tiruan).
+// masuk ke database app_test. Server e2e juga memakai Saya Bayar tiruan dari .env.ci (SAYABAYAR_MODE=tiruan).
 import { db } from "../src/server/db";
 import { pesanan, riwayatStatusPesanan, varian } from "../src/server/db/schema";
 import { sisipkanProduk } from "../src/server/uji-katalog";
@@ -166,7 +166,7 @@ test("checkout Netflix Premium 1 Bulan membuat satu Pesanan Menunggu Pembayaran,
     .poll(() => qr.evaluate((el: HTMLImageElement) => el.naturalWidth))
     .toBeGreaterThan(0);
 
-  // Rincian PRD §5.5: Kode unik dari Qrispy tiruan, Rp 1–499, dan Total bayar Rp 50.000 ditambah Kode
+  // Rincian PRD §5.5: Kode unik dari Saya Bayar tiruan, Rp 1–499, dan Total bayar Rp 50.000 ditambah Kode
   // unik itu (contoh literal di issue T14).
   await expect(nilaiRincian(page, "Harga jual")).toHaveText("Rp 50.000");
   await expect(nilaiRincian(page, "Potongan voucher")).toHaveText("Rp 0");
@@ -299,7 +299,7 @@ test("form checkout berisi isian email dan kode voucher, dengan kalimat Syarat &
   // Rincian perkiraan (DESIGN.md "Rincian Total bayar").
   await expect(nilaiRincian(page, "Harga jual")).toHaveText("Rp 1.000");
   await expect(nilaiRincian(page, "Kode unik")).toHaveText(
-    "Rp 1–499, dari Qrispy",
+    "Ditentukan oleh Saya Bayar",
   );
   await expect(nilaiRincian(page, "Perkiraan bayar")).toHaveText(
     "Rp 1.000 + Kode unik",

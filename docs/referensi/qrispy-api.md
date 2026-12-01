@@ -20,7 +20,6 @@ Variabel lingkungan di proyek ini. Namanya pilihan proyek, bukan ketentuan Qrisp
 |---|---|
 | `QRISPY_BASE_URL` | `https://api.qrispy.id` |
 | `QRISPY_API_TOKEN` | Token API dari tab API Tokens di dashboard Qrispy. Token hanya tampil sekali saat dibuat. |
-| `QRISPY_WEBHOOK_SECRET` | Secret untuk memeriksa signature webhook, dari pengaturan webhook di dashboard Qrispy. Dokumentasi dashboard mencontohkan awalan `whsec_`. |
 
 Setiap request ke Qrispy membawa tiga header:
 - `X-API-TOKEN: <QRISPY_API_TOKEN>`. Dokumentasi dashboard menulisnya `X-API-Token`, dan keduanya sama karena nama header HTTP tidak membedakan huruf besar dan kecil.

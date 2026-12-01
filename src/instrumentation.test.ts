@@ -16,19 +16,19 @@ afterEach(() => {
 });
 
 describe("register, saat server dimulai", () => {
-  it("menolak mulai bila QRISPY_MODE=sungguhan tetapi QRISPY_API_TOKEN belum diisi, sebelum pekerja latar berjalan", async () => {
+  it("menolak mulai bila kunci Saya Bayar belum diisi, sebelum pekerja latar berjalan", async () => {
     vi.stubEnv("NEXT_RUNTIME", "nodejs");
-    vi.stubEnv("QRISPY_MODE", "sungguhan");
-    vi.stubEnv("QRISPY_BASE_URL", "https://qrispy.uji.example");
-    vi.stubEnv("QRISPY_API_TOKEN", "");
+    vi.stubEnv("SAYABAYAR_MODE", "sungguhan");
+    vi.stubEnv("SAYABAYAR_BASE_URL", "https://sayabayar.uji.example/v1");
+    vi.stubEnv("SAYABAYAR_API_KEY", "");
 
-    await expect(register()).rejects.toThrow(/QRISPY_API_TOKEN/);
+    await expect(register()).rejects.toThrow(/SAYABAYAR_API_KEY/);
     expect(jalankanPekerjaanLatar).not.toHaveBeenCalled();
   });
 
-  it("dengan Qrispy tiruan, server mulai dan pekerja latar dijalankan", async () => {
+  it("dengan Saya Bayar tiruan, server mulai dan pekerja latar dijalankan", async () => {
     vi.stubEnv("NEXT_RUNTIME", "nodejs");
-    vi.stubEnv("QRISPY_MODE", "tiruan");
+    vi.stubEnv("SAYABAYAR_MODE", "tiruan");
 
     await register();
 

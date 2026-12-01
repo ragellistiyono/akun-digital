@@ -11,8 +11,8 @@ type HasilPeriksaTagihanQrisTopUp =
     };
 
 /**
- * Memeriksa nominal QRIS Top up yang diterbitkan Qrispy (PRD §15.3, ADR-0004). Toko mengirim Nominal top up, dan
- * Qrispy menambahkan Kode unik (`uniqueId`). Total bayar Top up = Nominal top up + Kode unik, dan harus sama dengan
+ * Memeriksa nominal QRIS Top up yang diterbitkan Saya Bayar (PRD §15.3, ADR-0004). Toko mengirim Nominal top up, dan
+ * Saya Bayar menambahkan Kode unik (`uniqueId`). Total bayar Top up = Nominal top up + Kode unik, dan harus sama dengan
  * `amount`. QRIS ditolak bila `requestedAmount` bukan Nominal top up, atau `amount` bukan Total bayar itu. Bila
  * cocok, hasilnya membawa rincian Nominal top up, Kode unik, dan Total bayar.
  */

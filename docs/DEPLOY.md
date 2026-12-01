@@ -117,10 +117,11 @@ Aplikasi membaca pengaturannya dari `/opt/akun-digital/produksi.env`. Daftar di 
 | `BETTER_AUTH_URL` | `https://akun.miwedigital.store` | |
 | `UPLOAD_DIR` | Jangan ditulis | Diisi `compose.prod.yml`: `/data/unggahan`, di volume `akun-digital_unggahan` |
 | `ITEM_STOK_KEY` | Rahasia acak | Buat dengan `openssl rand -base64 32`. Simpan salinannya di tempat aman. Jangan pernah diganti setelah ada Item stok, karena Item stok yang tersimpan tidak bisa dibuka lagi. Restore juga membutuhkan kunci yang sama. |
-| `QRISPY_MODE` | `sungguhan` | Setiap QRIS dibayar dengan uang sungguhan |
-| `QRISPY_BASE_URL` | `https://api.qrispy.id` | Dari `docs/referensi/qrispy-api.md` bagian 1 |
-| `QRISPY_API_TOKEN` | Rahasia dari T32 | Token API dari tab API Tokens di dashboard Qrispy |
-| `QRISPY_WEBHOOK_SECRET` | Rahasia dari T32 | Dari Webhook Settings di dashboard Qrispy |
+| `SAYABAYAR_MODE` | `sungguhan` | Hanya mode `tiruan` yang tidak menghubungi Saya Bayar |
+| `SAYABAYAR_BASE_URL` | `https://api.sayabayar.com/v1` | Alamat API Saya Bayar |
+| `SAYABAYAR_API_KEY` | Rahasia | Kunci API dari dasbor merchant Saya Bayar |
+| `SAYABAYAR_WEBHOOK_SECRET` | Rahasia | Rahasia penandatangan webhook dari dasbor merchant Saya Bayar |
+| `SAYABAYAR_CHANNEL_PREFERENCE` | `client` | Utamakan kanal QRIS yang disiapkan merchant |
 | `EMAIL_MODE` | `resend` | |
 | `RESEND_API_KEY` | Rahasia dari T32 | API key Resend |
 | `EMAIL_FROM` | `MIWE Digital Store <no-reply@akun.miwedigital.store>` | PRD §10.1 |
@@ -133,10 +134,11 @@ Isi berkasnya, dengan setiap `<…>` diganti nilai sungguhan:
 BETTER_AUTH_SECRET=<hasil openssl rand -base64 32>
 BETTER_AUTH_URL=https://akun.miwedigital.store
 ITEM_STOK_KEY=<hasil openssl rand -base64 32>
-QRISPY_MODE=sungguhan
-QRISPY_BASE_URL=https://api.qrispy.id
-QRISPY_API_TOKEN=<token API Qrispy>
-QRISPY_WEBHOOK_SECRET=<webhook secret Qrispy>
+SAYABAYAR_MODE=sungguhan
+SAYABAYAR_BASE_URL=https://api.sayabayar.com/v1
+SAYABAYAR_API_KEY=<kunci API Saya Bayar>
+SAYABAYAR_WEBHOOK_SECRET=<rahasia webhook Saya Bayar>
+SAYABAYAR_CHANNEL_PREFERENCE=client
 EMAIL_MODE=resend
 RESEND_API_KEY=<API key Resend>
 EMAIL_FROM=MIWE Digital Store <no-reply@akun.miwedigital.store>
@@ -144,7 +146,16 @@ APP_URL=https://akun.miwedigital.store
 POSTGRES_PASSWORD=<hasil openssl rand -hex 32>
 ```
 
-Setelah berkas ini diubah, jalankan deploy lagi (bagian [Pembaruan](#pembaruan)) supaya aplikasi memakai nilai barunya.
+Untuk peralihan dari Qrispy, pemilik perlu mengisi konfigurasi Saya Bayar sebelum merge
+memicu deploy. Mode sungguhan menolak mulai bila alamat API, kunci API, atau rahasia webhook
+belum tersedia. Variabel `QRISPY_*` tidak lagi dipakai. Jangan ubah atau hapus data lama.
+Pesanan dan Top up Qrispy yang masih Menunggu Pembayaran dibiarkan kedaluwarsa secara lokal.
+Sebelum beralih, cocokkan bukti pembayaran lama yang belum tercatat dengan catatan merchant.
+Peralihan ini tidak menambah cara untuk melunasi tagihan Qrispy dari aplikasi.
+
+Pembatalan di toko tidak membatalkan tagihan pada dasbor Saya Bayar. QR yang sudah disalin
+masih dapat dibayar hingga ditutup oleh penyedia. Pastikan webhook aktif agar kabar pembayaran
+setelah pembatalan tetap diterima dan diproses melalui alur pembayaran terlambat.
 
 ## Deploy pertama
 
@@ -199,7 +210,9 @@ Workflow Deploy yang berjalan otomatis sebelum langkah 3 dan 4 di bawah selesai 
    docker compose run --rm app pnpm admin:buat <email>
    ```
 
-7. Pastikan alamat webhook di dashboard Qrispy (Webhook Settings) adalah `https://akun.miwedigital.store/api/qrispy/webhook`.
+7. Daftarkan `https://akun.miwedigital.store/api/webhook/sayabayar` sebagai webhook Saya Bayar
+   untuk `invoice.paid`, `invoice.expired`, dan `invoice.cancelled`. Gunakan rahasia yang
+   sama dengan `SAYABAYAR_WEBHOOK_SECRET`. Jangan catat nilainya di Issue atau PR.
 
 8. Buka `https://akun.miwedigital.store` di browser. Coba juga `http://akun.miwedigital.store`: alamatnya harus berpindah ke `https://` (UAT-L1 langkah 1).
 

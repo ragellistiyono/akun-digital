@@ -9,7 +9,7 @@ import {
 import { eq } from "drizzle-orm";
 
 // DATABASE_URL berasal dari .env.ci yang dimuat playwright.config.ts, jadi data ini masuk ke database
-// app_test. Server e2e memakai Qrispy tiruan dari .env.ci (QRISPY_MODE=tiruan).
+// app_test. Server e2e memakai Saya Bayar tiruan dari .env.ci (SAYABAYAR_MODE=tiruan).
 import { db } from "../src/server/db";
 import { pesanan } from "../src/server/db/schema";
 import { sisipkanProduk } from "../src/server/uji-katalog";

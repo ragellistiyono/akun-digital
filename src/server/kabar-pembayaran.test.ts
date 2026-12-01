@@ -23,8 +23,8 @@ import {
   type PengaturanBiayaTransaksi,
 } from "./pengaturan-toko";
 import { buatPesanan } from "./pesanan";
-import type { Qrispy, StatusQris } from "./qrispy";
-import { bayarQrisTiruan, qrispyTiruan } from "./qrispy-tiruan";
+import type { PembayaranQris, StatusQris } from "./pembayaran-qris";
+import { bayarQrisTiruan, sayaBayarTiruan } from "./sayabayar-tiruan";
 import { sisipkanProduk } from "./uji-katalog";
 import { kunciPengaturanToko } from "./uji-pengaturan-toko";
 import { kolomQris } from "./uji-pesanan";
@@ -167,7 +167,7 @@ describe("prosesKabarPembayaran (PRD §5.7, §5.9)", () => {
     ]);
     expect((await bacaStokVarian(dipesan.varianId)).stokVarian).toBe(7);
     expect(await riwayat(dipesan.id)).toEqual([
-      { waktu: SEKARANG, status: "Selesai", pelaku: "Qrispy" },
+      { waktu: SEKARANG, status: "Selesai", pelaku: "Saya Bayar" },
     ]);
   });
 
@@ -199,7 +199,7 @@ describe("prosesKabarPembayaran (PRD §5.7, §5.9)", () => {
       waktuBayar: WAKTU_BAYAR,
     });
     expect(await riwayat(dipesan.id)).toEqual([
-      { waktu: SEKARANG, status: "Selesai", pelaku: "Qrispy" },
+      { waktu: SEKARANG, status: "Selesai", pelaku: "Saya Bayar" },
     ]);
   });
 
@@ -227,7 +227,7 @@ describe("prosesKabarPembayaran (PRD §5.7, §5.9)", () => {
     expect(await itemStokPesanan(dipesan.id)).toHaveLength(1);
     expect((await bacaStokVarian(dipesan.varianId)).stokVarian).toBe(2);
     expect(await riwayat(dipesan.id)).toEqual([
-      { waktu: SEKARANG, status: "Selesai", pelaku: "Qrispy" },
+      { waktu: SEKARANG, status: "Selesai", pelaku: "Saya Bayar" },
     ]);
   });
 
@@ -261,7 +261,7 @@ describe("prosesKabarPembayaran (PRD §5.7, §5.9)", () => {
     ).toEqual([{ status: "Tersedia", pesananId: null }]);
     expect((await bacaStokVarian(dipesan.varianId)).stokVarian).toBe(8);
     expect(await riwayat(dipesan.id)).toEqual([
-      { waktu: SEKARANG, status: "Bermasalah", pelaku: "Qrispy" },
+      { waktu: SEKARANG, status: "Bermasalah", pelaku: "Saya Bayar" },
     ]);
   });
 
@@ -321,7 +321,7 @@ describe("prosesKabarPembayaran (PRD §5.7, §5.9)", () => {
         jumlahPerStatus: { Tersedia: 2, Ditahan: 0, Terkirim: 1 },
       });
       expect(await riwayat(dipesan.id)).toEqual([
-        { waktu: SEKARANG, status: "Selesai", pelaku: "Qrispy" },
+        { waktu: SEKARANG, status: "Selesai", pelaku: "Saya Bayar" },
       ]);
     });
 
@@ -347,7 +347,7 @@ describe("prosesKabarPembayaran (PRD §5.7, §5.9)", () => {
       });
       expect(await itemStokPesanan(dipesan.id)).toEqual([]);
       expect(await riwayat(dipesan.id)).toEqual([
-        { waktu: SEKARANG, status: "Bermasalah", pelaku: "Qrispy" },
+        { waktu: SEKARANG, status: "Bermasalah", pelaku: "Saya Bayar" },
       ]);
     });
   }
@@ -412,10 +412,10 @@ describe("prosesKabarPembayaran (PRD §5.7, §5.9)", () => {
 });
 
 /**
- * Checkout Netflix Premium 1 Bulan Rp 50.000 [CONTOH] lewat Qrispy itu. Hasilnya Tautan Pesanan, qris_id,
+ * Checkout Netflix Premium 1 Bulan Rp 50.000 [CONTOH] lewat Saya Bayar itu. Hasilnya Tautan Pesanan, qris_id,
  * Total bayar, id Pesanan, dan id Varian-nya.
  */
-async function checkout(qrispy: Qrispy) {
+async function checkout(pembayaranQris: PembayaranQris) {
   const produkId = await sisipkanProduk({
     nama: `Netflix Premium ${randomUUID().slice(0, 8)}`,
     varian: [{ nama: "1 Bulan", hargaJual: 50000, Tersedia: 10 }],
@@ -426,7 +426,7 @@ async function checkout(qrispy: Qrispy) {
     .where(eq(varian.produkId, produkId));
   const hasil = await buatPesanan(
     { varianId, email: `budi-${randomUUID()}@example.test` },
-    { qrispy },
+    { pembayaranQris },
   );
   if (hasil.hasil !== "dibuat") throw new Error(hasil.hasil);
   const [dibuat] = await db
@@ -445,26 +445,28 @@ async function checkout(qrispy: Qrispy) {
   };
 }
 
-/** Qrispy tiruan yang cek statusnya selalu menjawab status itu, dengan pencatat panggilan cek status. */
-function qrispyMenjawab(status: StatusQris) {
+/** Saya Bayar tiruan yang cek statusnya selalu menjawab status itu, dengan pencatat panggilan cek status. */
+function qrisMenjawab(status: StatusQris) {
   return {
-    ...qrispyTiruan,
-    cekStatusQris: vi.fn<Qrispy["cekStatusQris"]>(async () => status),
+    ...sayaBayarTiruan,
+    cekStatusQris: vi.fn<PembayaranQris["cekStatusQris"]>(async () => status),
   };
 }
 
-// ADR-0004: server toko menanyakan status QRIS ke Qrispy lewat adaptor saat halaman di Tautan Pesanan
+// ADR-0004: server toko menanyakan status QRIS ke Saya Bayar lewat adaptor saat halaman di Tautan Pesanan
 // dimuat, paling sering sekali per 15 detik untuk setiap Pesanan, lalu meneruskan status paid ke pemroses.
 describe("cekStatusPembayaran (ADR-0004)", () => {
   it("cek status yang menjawab paid dengan nominal sama dengan Total bayar membuat Pesanan Selesai, dan Item stok yang ditahannya Terkirim", async () => {
-    const dipesan = await checkout(qrispyTiruan);
+    const dipesan = await checkout(sayaBayarTiruan);
     const [ditahan] = await itemStokPesanan(dipesan.id);
     bayarQrisTiruan(
       { qrisId: dipesan.qrisId, amount: dipesan.totalBayar },
       { sekarang: WAKTU_BAYAR },
     );
 
-    await cekStatusPembayaran(dipesan.tautan, { qrispy: qrispyTiruan });
+    await cekStatusPembayaran(dipesan.tautan, {
+      pembayaranQris: sayaBayarTiruan,
+    });
 
     expect(await bacaPesanan(dipesan.id)).toEqual({
       status: "Selesai",
@@ -480,9 +482,11 @@ describe("cekStatusPembayaran (ADR-0004)", () => {
   });
 
   it("cek status yang menjawab pending tidak mengubah Pesanan", async () => {
-    const dipesan = await checkout(qrispyTiruan);
+    const dipesan = await checkout(sayaBayarTiruan);
 
-    await cekStatusPembayaran(dipesan.tautan, { qrispy: qrispyTiruan });
+    await cekStatusPembayaran(dipesan.tautan, {
+      pembayaranQris: sayaBayarTiruan,
+    });
 
     expect((await bacaPesanan(dipesan.id)).status).toBe("Menunggu Pembayaran");
     expect(await itemStokPesanan(dipesan.id)).toMatchObject([
@@ -490,97 +494,111 @@ describe("cekStatusPembayaran (ADR-0004)", () => {
     ]);
   });
 
-  it("cek status ke Qrispy untuk satu Pesanan tidak terjadi lebih dari sekali dalam 15 detik", async () => {
-    const dipesan = await checkout(qrispyTiruan);
-    const qrispy = qrispyMenjawab({ paymentStatus: "pending" });
+  it("cek status ke Saya Bayar untuk satu Pesanan tidak terjadi lebih dari sekali dalam 15 detik", async () => {
+    const dipesan = await checkout(sayaBayarTiruan);
+    const pembayaranQris = qrisMenjawab({ paymentStatus: "pending" });
     const pukul = (waktu: string) => ({
-      qrispy,
+      pembayaranQris,
       sekarang: new Date(`2026-11-11T${waktu}+07:00`),
     });
 
     await cekStatusPembayaran(dipesan.tautan, pukul("10:00:00.000"));
     await cekStatusPembayaran(dipesan.tautan, pukul("10:00:00.000"));
     await cekStatusPembayaran(dipesan.tautan, pukul("10:00:14.999"));
-    expect(qrispy.cekStatusQris).toHaveBeenCalledTimes(1);
+    expect(pembayaranQris.cekStatusQris).toHaveBeenCalledTimes(1);
 
     await cekStatusPembayaran(dipesan.tautan, pukul("10:00:15.000"));
-    expect(qrispy.cekStatusQris).toHaveBeenCalledTimes(2);
+    expect(pembayaranQris.cekStatusQris).toHaveBeenCalledTimes(2);
     await cekStatusPembayaran(dipesan.tautan, pukul("10:00:29.999"));
-    expect(qrispy.cekStatusQris).toHaveBeenCalledTimes(2);
-    expect(qrispy.cekStatusQris).toHaveBeenCalledWith(dipesan.qrisId);
+    expect(pembayaranQris.cekStatusQris).toHaveBeenCalledTimes(2);
+    expect(pembayaranQris.cekStatusQris).toHaveBeenCalledWith(dipesan.qrisId);
   });
 
   it("halaman yang dimuat bersamaan hanya menanyakan status sekali", async () => {
-    const dipesan = await checkout(qrispyTiruan);
-    const qrispy = qrispyMenjawab({ paymentStatus: "pending" });
+    const dipesan = await checkout(sayaBayarTiruan);
+    const pembayaranQris = qrisMenjawab({ paymentStatus: "pending" });
 
     await Promise.all(
       [1, 2, 3].map(() =>
-        cekStatusPembayaran(dipesan.tautan, { qrispy, sekarang: SEKARANG }),
+        cekStatusPembayaran(dipesan.tautan, {
+          pembayaranQris,
+          sekarang: SEKARANG,
+        }),
       ),
     );
 
-    expect(qrispy.cekStatusQris).toHaveBeenCalledTimes(1);
+    expect(pembayaranQris.cekStatusQris).toHaveBeenCalledTimes(1);
   });
 
   it("batas 15 detik berlaku per Pesanan: Pesanan lain tetap ditanyakan", async () => {
-    const [a, b] = [await checkout(qrispyTiruan), await checkout(qrispyTiruan)];
-    const qrispy = qrispyMenjawab({ paymentStatus: "pending" });
+    const [a, b] = [
+      await checkout(sayaBayarTiruan),
+      await checkout(sayaBayarTiruan),
+    ];
+    const pembayaranQris = qrisMenjawab({ paymentStatus: "pending" });
 
-    await cekStatusPembayaran(a.tautan, { qrispy, sekarang: SEKARANG });
-    await cekStatusPembayaran(b.tautan, { qrispy, sekarang: SEKARANG });
+    await cekStatusPembayaran(a.tautan, { pembayaranQris, sekarang: SEKARANG });
+    await cekStatusPembayaran(b.tautan, { pembayaranQris, sekarang: SEKARANG });
 
-    expect(qrispy.cekStatusQris.mock.calls).toEqual([[a.qrisId], [b.qrisId]]);
+    expect(pembayaranQris.cekStatusQris.mock.calls).toEqual([
+      [a.qrisId],
+      [b.qrisId],
+    ]);
   });
 
-  // ADR-0004: bila Qrispy gagal menjawab, misalnya 429, toko menunggu sampai giliran cek berikutnya.
-  it("bila Qrispy gagal menjawab, Pesanan tidak berubah dan cek berikutnya menunggu 15 detik", async () => {
-    const dipesan = await checkout(qrispyTiruan);
-    const qrispy = {
-      ...qrispyTiruan,
-      cekStatusQris: vi.fn<Qrispy["cekStatusQris"]>(async () => {
-        throw new Error("Qrispy tiruan dibuat gagal: 429 Too Many Requests");
+  // ADR-0004: bila Saya Bayar gagal menjawab, misalnya 429, toko menunggu sampai giliran cek berikutnya.
+  it("bila Saya Bayar gagal menjawab, Pesanan tidak berubah dan cek berikutnya menunggu 15 detik", async () => {
+    const dipesan = await checkout(sayaBayarTiruan);
+    const pembayaranQris = {
+      ...sayaBayarTiruan,
+      cekStatusQris: vi.fn<PembayaranQris["cekStatusQris"]>(async () => {
+        throw new Error(
+          "Saya Bayar tiruan dibuat gagal: 429 Too Many Requests",
+        );
       }),
     };
     const galat = vi.spyOn(console, "error").mockImplementation(() => {});
 
-    await cekStatusPembayaran(dipesan.tautan, { qrispy, sekarang: SEKARANG });
     await cekStatusPembayaran(dipesan.tautan, {
-      qrispy,
+      pembayaranQris,
+      sekarang: SEKARANG,
+    });
+    await cekStatusPembayaran(dipesan.tautan, {
+      pembayaranQris,
       sekarang: new Date(SEKARANG.getTime() + 14_999),
     });
 
-    expect(qrispy.cekStatusQris).toHaveBeenCalledTimes(1);
+    expect(pembayaranQris.cekStatusQris).toHaveBeenCalledTimes(1);
     expect((await bacaPesanan(dipesan.id)).status).toBe("Menunggu Pembayaran");
     galat.mockRestore();
   });
 
-  it("Pesanan yang tidak lagi Menunggu Pembayaran tidak ditanyakan ke Qrispy", async () => {
-    const dipesan = await checkout(qrispyTiruan);
+  it("Pesanan yang tidak lagi Menunggu Pembayaran tidak ditanyakan ke Saya Bayar", async () => {
+    const dipesan = await checkout(sayaBayarTiruan);
     await prosesKabarPembayaran({
       qrisId: dipesan.qrisId,
       nominalDiterima: dipesan.totalBayar,
       waktuBayar: WAKTU_BAYAR,
     });
-    const qrispy = qrispyMenjawab({
+    const pembayaranQris = qrisMenjawab({
       paymentStatus: "paid",
       amount: dipesan.totalBayar,
       paidAt: WAKTU_BAYAR,
     });
 
-    await cekStatusPembayaran(dipesan.tautan, { qrispy });
+    await cekStatusPembayaran(dipesan.tautan, { pembayaranQris });
 
-    expect(qrispy.cekStatusQris).not.toHaveBeenCalled();
+    expect(pembayaranQris.cekStatusQris).not.toHaveBeenCalled();
   });
 
-  it("Tautan Pesanan yang tidak dikenal tidak ditanyakan ke Qrispy", async () => {
-    const qrispy = qrispyMenjawab({ paymentStatus: "pending" });
+  it("Tautan Pesanan yang tidak dikenal tidak ditanyakan ke Saya Bayar", async () => {
+    const pembayaranQris = qrisMenjawab({ paymentStatus: "pending" });
 
     await cekStatusPembayaran(randomBytes(32).toString("base64url"), {
-      qrispy,
+      pembayaranQris,
     });
 
-    expect(qrispy.cekStatusQris).not.toHaveBeenCalled();
+    expect(pembayaranQris.cekStatusQris).not.toHaveBeenCalled();
   });
 });
 
@@ -613,7 +631,7 @@ describe("Biaya transaksi Pesanan yang dibayar (PRD §14.3)", () => {
     await lepasKunci();
   });
 
-  it("dengan persen 1 dan minimal Rp 0, Pesanan Rp 1.123 yang dibayar lewat Qrispy tiruan mencatat Biaya transaksi Rp 12, dan tetap Rp 12 setelah pengaturan dikembalikan ke 0,7 dan Rp 100.000", async () => {
+  it("dengan persen 1 dan minimal Rp 0, Pesanan Rp 1.123 yang dibayar lewat Saya Bayar tiruan mencatat Biaya transaksi Rp 12, dan tetap Rp 12 setelah pengaturan dikembalikan ke 0,7 dan Rp 100.000", async () => {
     const dipesan = await siapkanPesanan({
       status: "Menunggu Pembayaran",
       totalBayar: 1123,
@@ -625,7 +643,9 @@ describe("Biaya transaksi Pesanan yang dibayar (PRD §14.3)", () => {
       { sekarang: WAKTU_BAYAR },
     );
 
-    await cekStatusPembayaran(dipesan.tautan, { qrispy: qrispyTiruan });
+    await cekStatusPembayaran(dipesan.tautan, {
+      pembayaranQris: sayaBayarTiruan,
+    });
 
     expect((await bacaPesanan(dipesan.id)).status).toBe("Selesai");
     expect(await biayaTransaksiPesanan(dipesan.id)).toBe(12);

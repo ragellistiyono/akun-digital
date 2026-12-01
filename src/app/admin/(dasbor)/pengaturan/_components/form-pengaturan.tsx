@@ -46,7 +46,7 @@ export function FormPengaturan({ awal }: { awal: KeadaanFormPengaturan }) {
           label="Persen biaya transaksi"
           nilaiAwal={keadaan.nilai.persenBiayaTransaksi}
           galat={keadaan.galat?.persenBiayaTransaksi}
-          bantuan="Potongan Qrispy atas setiap pembayaran, untuk menghitung laba. Angka 0 sampai 10 dengan koma desimal, paling banyak 2 angka di belakang koma, misalnya 0,7. Tidak tampil ke Pembeli."
+          bantuan="Persentase Biaya transaksi QRIS untuk menghitung laba. Angka 0 sampai 10 dengan koma desimal, paling banyak 2 angka di belakang koma, misalnya 0,7. Tidak tampil ke Pembeli."
           inputMode="decimal"
         />
         <IsianTeks
