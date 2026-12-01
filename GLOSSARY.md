@@ -81,7 +81,7 @@ _Avoid_: minimum stok, safety stock, batas stok
 ### Pesanan dan pembayaran
 
 **Pesanan**:
-Satu pembelian satu Varian oleh seorang Pembeli, yang mendapat tepat satu Item stok setelah dibayar.
+Satu pembelian satu Varian oleh seorang Pembeli, yang mendapat Item stok sebanyak jumlah yang dipilihnya, minimal 1, setelah dibayar.
 _Avoid_: order, transaksi, pembelian, invoice
 
 **Nomor Pesanan**:
@@ -245,12 +245,16 @@ Pesanan dari Produk gratis dengan Metode Gratis dan Total bayar Rp 0, yang langs
 _Avoid_: order gratis, klaim, checkout gratis
 
 **Batas per Member**:
-Jumlah Pesanan gratis terbanyak yang boleh dimiliki satu Member untuk satu Produk gratis, dari semua Variannya, sepanjang waktu.
+Jumlah Item stok gratis terbanyak yang boleh diambil satu Member untuk satu Produk gratis, dari semua Variannya, dalam satu Periode jatah.
 _Avoid_: kuota gratis, limit, maksimal checkout, Batas per email
 
 **Sisa jatah**:
-Batas per Member dikurangi jumlah Pesanan gratis seorang Member untuk Produk itu, paling kecil 0.
+Batas per Member dikurangi jumlah Item stok dari Pesanan gratis seorang Member untuk Produk itu dalam Periode jatah yang sedang berjalan, paling kecil 0.
 _Avoid_: kuota tersisa, sisa kuota, sisa limit
+
+**Periode jatah**:
+Rentang waktu Sisa jatah dihitung, mulai pukul 07.00 WIB sampai sebelum pukul 07.00 WIB hari berikutnya.
+_Avoid_: siklus reset, kuota harian, hari jatah
 
 ### Toko
 
