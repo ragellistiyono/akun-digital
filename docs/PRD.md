@@ -251,6 +251,8 @@ Saat menempel banyak baris:
 - Setiap Item stok dikirim ke tepat satu Pesanan, lalu tidak bisa dipakai lagi.
 - Untuk akun sharing, misalnya satu akun Netflix untuk 5 profil, Admin memasukkan 5 Item stok, satu per profil.
 
+▶ Keputusan 2026-12-01 (#270): Setiap Item stok tetap dikirim ke tepat satu Pesanan, tetapi satu Pesanan boleh mendapat beberapa Item stok sesuai jumlahnya (§5.1). Judul bagian ini tidak berlaku lagi.
+
 ### 4.4 Mengubah dan menghapus Item stok
 
 - Item stok yang Tersedia boleh diubah atau dihapus.
@@ -274,6 +276,15 @@ Saat menempel banyak baris:
 
 - Satu Pesanan berisi satu Varian dengan jumlah 1, sehingga mendapat tepat satu Item stok. Pembeli yang ingin lebih dari satu melakukan checkout berulang.
 - Harga jual dan potongan voucher dicatat di Pesanan saat checkout. Perubahan harga sesudahnya tidak mengubah Pesanan yang sudah ada.
+
+▶ Keputusan 2026-12-01 (#270): Jumlah Pesanan. Keputusan ini menggantikan butir pertama di atas.
+- Satu Pesanan tetap berisi satu Varian, tetapi Pembeli memilih jumlah Item stok yang dibeli. Pemilih jumlah ada di Halaman Produk dan di Checkout, berupa tombol kurang, isian angka, dan tombol tambah.
+- Jumlah berupa bilangan bulat minimal 1. Jumlah terbesar yang bisa dipilih adalah Stok Varian. Untuk Produk gratis, jumlah terbesar adalah yang lebih kecil antara Stok Varian dan Sisa jatah (§16.2).
+- **Harga jual Pesanan = Harga jual Varian × jumlah.** **Harga modal Pesanan = Harga modal Varian × jumlah** (§14.1). Rumus Total bayar (§5.5) memakai Harga jual Pesanan.
+- Pesanan mendapat Item stok sebanyak jumlahnya, dan semuanya dikirim bersama. Tidak ada pengiriman sebagian: bila seluruh jumlah tidak bisa dikirim, tidak ada Item stok yang dikirim.
+- Di bagian lain PRD ini, "satu Item stok dikirim" untuk sebuah Pesanan berarti seluruh Item stok sebanyak jumlah Pesanan itu dikirim, termasuk di §5.9, §15.7, dan §16.3.
+- Pesanan yang dibuat sebelum keputusan ini tercatat dengan jumlah 1.
+- Contoh: Netflix Premium 1 Bulan dengan Harga jual Rp 50.000 dan Harga modal Rp 35.000, jumlah 3. Harga jual Pesanan Rp 150.000, Harga modal Pesanan Rp 105.000, dan Pesanan itu mendapat 3 Item stok.
 
 ### 5.2 Form checkout
 
@@ -308,12 +319,22 @@ Saat menempel banyak baris:
 - Tamu juga melihat pilihan Saldo, tetapi tidak bisa memilihnya (▶ Keputusan 2026-11-22 di §15.7).
 - Checkout Produk gratis tidak punya isian kode voucher dan pilihan cara bayar. Urutan pemeriksaannya diatur di §16.3.
 
+▶ Keputusan 2026-12-01 (#270): Jumlah di checkout (§5.1)
+- Langkah 4 urutan pemeriksaan di atas menjadi: jumlah tidak sah, Stok Varian 0, atau jumlah lebih dari Stok Varian. Pesannya:
+  - jumlah tidak sah: "Jumlah tidak sah. Isi jumlah Item stok dengan bilangan bulat minimal 1.";
+  - Stok Varian 0: pesan stok habis di atas;
+  - jumlah lebih dari Stok Varian: "Stok Varian tersisa N Item stok. Kurangi jumlah atau pilih Varian lain."
+- QRIS hanya bisa dipakai bila Harga jual Pesanan − potongan voucher paling besar Rp 499.000, yaitu batas Qrispy di ▶ Keputusan 2026-11-11 §3.2. Di atas itu, QRIS tidak bisa dipakai dan tampil pesan "QRIS hanya bisa dibuat hingga Rp 499.000 sebelum Kode unik. Kurangi jumlah atau bayar dengan Saldo." Bayar dengan saldo (§15.7) tidak dibatasi nominal ini.
+- Contoh: Varian Rp 200.000 dengan jumlah 3 menjadi Rp 600.000, jadi Pembeli harus mengurangi jumlahnya menjadi 2 atau membayar dengan saldo.
+
 ### 5.3 Penahanan Item stok
 
 - Begitu Pesanan dibuat dan QRIS-nya terbit, satu Item stok Varian itu ditahan untuk Pesanan tersebut.
 - Stok Varian = jumlah Item stok Varian yang belum terkirim dan tidak sedang ditahan.
 - Contoh: sebuah Varian punya 10 Item stok yang belum terkirim, dan 2 di antaranya sedang ditahan. Stok Varian tampil 8.
 - Item stok dilepas lagi bila Pesanannya Kedaluwarsa atau Dibatalkan.
+
+▶ Keputusan 2026-12-01 (#270): Pesanan QRIS menahan Item stok sebanyak jumlahnya (§5.1). Semuanya dilepas bersama bila Pesanan Kedaluwarsa atau Dibatalkan. Contoh: Varian dengan Stok Varian 8 tinggal 5 setelah Pesanan berjumlah 3 dibuat.
 
 ### 5.4 Batas Pesanan menunggu
 
@@ -390,6 +411,8 @@ Satu Pesanan hanya pernah mendapat satu Item stok, walaupun kabar pembayarannya 
 
 ▶ Keputusan 2026-11-22 (#246): Pesanan gratis (§16.3) juga dibuat langsung berstatus Selesai, tanpa melewati Menunggu Pembayaran. Riwayat statusnya mencatat satu perubahan "Selesai" dengan pelaku "Pembeli (gratis)". Pesanan itu tidak pernah Bermasalah dan tidak bisa dibatalkan.
 
+▶ Keputusan 2026-12-01 (#270): Kalimat "Satu Pesanan hanya pernah mendapat satu Item stok" di atas menjadi: satu Pesanan hanya pernah mendapat Item stok sebanyak jumlahnya, walaupun kabar pembayarannya datang berulang kali. Bila Item stok yang ditahan Pesanan itu ternyata kurang dari jumlahnya saat pembayaran masuk, Item stok itu dilepas dan Pesanan menjadi Bermasalah.
+
 ### 5.8 Pembatalan dan kedaluwarsa
 
 - Pembeli bisa membatalkan Pesanan yang masih Menunggu Pembayaran. QRIS-nya ikut dibatalkan di Qrispy, lalu Item stok dan kuota voucher dilepas.
@@ -419,6 +442,11 @@ Pesanan Bermasalah tampil menonjol di dasbor admin. Admin menyelesaikannya denga
 - Bila Admin menekan "Kirim Item stok" saat Stok Varian 0, pesannya berbunyi: "Item stok tidak dikirim, karena Stok Varian Pesanan ini 0, jadi Pesanan tetap Bermasalah. Isi Item stok Varian itu dulu di menu Produk, lalu tekan "Kirim Item stok" lagi. Item stok dari Varian lain tidak bisa dipakai."
 - Kedua cara penyelesaian ditegaskan lebih dulu sebelum dijalankan, karena keduanya tidak bisa dibatalkan (`docs/DESIGN.md`, Navigation).
 
+▶ Keputusan 2026-12-01 (#270): Pembayaran bermasalah untuk Pesanan dengan jumlah lebih dari 1 (§5.1)
+- Butir 1: kabar bayar terlambat hanya membuat Pesanan Selesai bila Stok Varian sama dengan atau lebih dari jumlah Pesanan. Bila kurang, Pesanan menjadi Bermasalah dan tidak ada Item stok yang dikirim.
+- "Kirim Item stok" mengirim Item stok Tersedia sebanyak jumlah Pesanan dari Varian yang sama. Penegasannya berbunyi: "Kirim N Item stok Tersedia dari Varian yang sama ke Pesanan ini? Pesanan menjadi Selesai, dan email "Pesanan selesai" dikirim ke <email>. Aksi ini tidak bisa dibatalkan."
+- Bila Stok Varian lebih dari 0 tetapi kurang dari jumlah Pesanan, Pesanan tetap Bermasalah dengan pesan: "Pesanan perlu N Item stok, tetapi Stok Varian tersisa M. Isi Item stok Varian itu dulu, lalu tekan "Kirim Item stok" lagi." Bila Stok Varian 0, pesannya tetap seperti di atas.
+
 ## 6. Pengiriman Item stok
 
 ### 6.1 Tempat Item stok tampil
@@ -441,6 +469,21 @@ Setiap kolom Item stok di web punya tombol "Salin".
   ```
 
 - Contoh lengkapnya ada di `tests/golden/teks-salin-semua.json`.
+
+▶ Keputusan 2026-12-01 (#270): Pesanan dengan beberapa Item stok (§5.1)
+- Halaman Pesanan, email "Pesanan selesai", dan detail Pesanan dasbor admin menampilkan setiap Item stok di bawah judul "Item stok 1", "Item stok 2", dan seterusnya. Pesanan dengan satu Item stok tampil seperti sebelumnya, tanpa judul itu.
+- Tombol "Salin" per kolom tetap ada di setiap Item stok.
+- "Salin semua" menyalin seluruh Item stok. Bila lebih dari satu, setiap Item stok diawali baris "Item stok N" dan dipisah satu baris kosong. Contoh untuk dua Item stok dengan format `Email`, `Password`:
+
+  ```
+  Item stok 1
+  Email: budi@mail.com
+  Password: rahasia123
+
+  Item stok 2
+  Email: sari@mail.com
+  Password: rahasia456
+  ```
 
 ### 6.2 Tautan Pesanan
 
@@ -648,6 +691,8 @@ Contoh:
 | Rp 135.000 | 10%, maksimal Rp 10.000 | Rp 10.000 (10% = Rp 13.500) | Rp 125.000 |
 | Rp 33.333 | 15%, tanpa batas | Rp 4.999 (15% = Rp 4.999,95) | Rp 28.334 |
 | Rp 30.000 | Nominal Rp 50.000 | Rp 29.000 (dipangkas) | Rp 1.000 |
+
+▶ Keputusan 2026-12-01 (#270): "Harga jual" di bagian ini dan di syarat voucher (§8.4) adalah Harga jual Pesanan, yaitu Harga jual Varian × jumlah (§5.1). Voucher tetap dipakai sekali per Pesanan, berapa pun jumlahnya. Contoh: Varian Rp 50.000 dengan jumlah 3 menjadi Rp 150.000. Voucher 10%, maksimal Rp 10.000, memberi potongan Rp 10.000 (10% = Rp 15.000), dan Voucher nominal Rp 5.000 tetap memberi Rp 5.000.
 
 ### 8.4 Syarat voucher
 
@@ -1058,6 +1103,16 @@ Login, Daftar, dan dasbor Member ditambahkan di M2 sesuai tabel di atas.
 ▶ Keputusan 2026-11-19: Tema tampilan diganti ke gaya coretan tangan dengan acuan `docs/design/acuan-coretan-tangan.md`. Acuan itu wajib dibaca untuk setiap perubahan yang menyentuh tampilan, bersama `docs/DESIGN.md`. Mode gelap (§11.3) tetap ada sebagai versi malam dari gaya yang sama.
 - `docs/DESIGN.md` wajib selaras dengan PRD ini dan wajib terisi sebelum tiket tampilan pertama dikerjakan.
 
+### 11.6 Pengumuman grup Telegram
+
+Bagian ini ditambahkan pada 2026-12-01 (#270).
+
+- Toko menampilkan pengumuman grup Telegram resmi dalam modal, sekali per sesi tab. Setelah tampil sekali, pengumuman tidak muncul lagi di tab itu, walaupun Pembeli berpindah halaman atau memuat ulang halaman. Tab atau sesi browser baru menampilkannya lagi.
+- Pengumuman hanya tampil di toko, tidak di dasbor admin.
+- Isinya: judul "GRUP TELEGRAM MIWE DIGITAL STORE", kalimat "Ada kendala, punya pertanyaan, atau ingin bergabung dengan komunitas? Mari bergabung ke grup Telegram resmi MIWE Digital Store.", tombol "Buka grup Telegram", dan tombol "Nanti saja".
+- "Buka grup Telegram" membuka `https://t.me/+EjRke9Bmtao3MDA1` di tab baru.
+- Pengumuman ditutup dengan tombol X, "Nanti saja", tombol Escape, atau klik di luar modal.
+
 ## 12. Server dan data
 
 - Aplikasi berjalan di satu VPS lewat Docker Compose dan hanya bisa diakses lewat HTTPS.
@@ -1166,6 +1221,8 @@ Bagian ini ditambahkan pada 2026-11-20 (#204) untuk M4. Semua angka di bagian in
 - Pesanan Selesai tanpa Harga modal tetap dihitung di Pendapatan dan jumlah Pesanan Selesai, tetapi tidak di Total Harga modal, Laba kotor, dan Laba bersih. Selama ada Pesanan seperti itu dalam rentangnya, angka laba disertai peringatan "N Pesanan Selesai belum dihitung labanya, karena Harga modal Varian-nya belum diisi."
 - Contoh: Harga modal Rp 800, Harga jual Rp 1.000, dan 100 Pesanan Selesai. Total Harga modal 100 × Rp 800 = Rp 80.000, dan Laba kotor 100 × (Rp 1.000 − Rp 800) = Rp 20.000.
 - Contoh lengkapnya ada di `tests/golden/laba.json`.
+
+▶ Keputusan 2026-12-01 (#270): Laba kotor sebuah Pesanan = Harga jual Pesanan − Harga modal Pesanan, keduanya sudah dikali jumlah (§5.1). Kalimat "Jumlah barangnya selalu 1" di atas tidak berlaku lagi. Contoh: Harga jual Rp 50.000, Harga modal Rp 35.000, dan jumlah 3. Laba kotor Pesanan itu Rp 150.000 − Rp 105.000 = Rp 45.000. Pesanan gratis dengan jumlah 3 dan Harga modal Rp 2.000 punya Laba kotor Rp 0 − Rp 6.000 = −Rp 6.000 (§16.5).
 
 ### 14.3 Biaya transaksi
 
@@ -1617,6 +1674,16 @@ Bagian ini ditambahkan pada 2026-11-22 (#246) untuk M6. Produk gratis hanya bisa
 - Contoh: Batas per Member 5. Budi sudah punya 4 Pesanan gratis Produk itu, yaitu 3 dari Varian A dan 1 dari Varian B. Sisa jatahnya 1, jadi pengambilan kelima diterima dan pengambilan keenam ditolak. Admin lalu menurunkan batasnya menjadi 3. Sisa jatah Budi menjadi 0, dan kelima Pesanannya tetap Selesai.
 - Contoh lengkapnya ada di `tests/golden/batas-per-member.json`.
 
+▶ Keputusan 2026-12-01 (#270): Jatah harian. Keputusan ini menggantikan definisi Batas per Member dan jatah terpakai di atas, termasuk kalimat "sepanjang waktu" dan "Jatah terpakai tidak pernah kembali".
+- Batas per Member adalah jumlah Item stok gratis terbanyak yang boleh diambil satu Member untuk satu Produk gratis, dari semua Variannya, dalam satu Periode jatah. Rentang isiannya tetap 1 sampai 999.
+- **Periode jatah** dimulai tepat pukul 07.00 WIB dan berakhir sebelum pukul 07.00 WIB hari berikutnya. Contoh: periode 2 Desember mencakup 2 Desember 07.00.00 WIB sampai 3 Desember 06.59.59 WIB.
+- **Jatah terpakai** seorang Member adalah jumlah Item stok dari Pesanan gratis Produk itu, dengan email yang sama menurut §7.4 dan waktu bayar di dalam Periode jatah yang sedang berjalan. Yang dijumlahkan adalah Item stok, bukan banyaknya Pesanan. Pesanan QRIS atau saldo tetap tidak dihitung.
+- Sisa jatah = Batas per Member − jatah terpakai, paling kecil 0. Pukul 07.00 WIB jatah terpakai kembali menjadi 0, tanpa tindakan Admin.
+- Aturan menurunkan atau menaikkan Batas per Member di atas tetap berlaku untuk periode yang sedang berjalan.
+- Pesanan gratis yang dibuat sebelum keputusan ini tayang hanya dihitung bila waktu bayarnya di dalam Periode jatah yang sedang berjalan.
+- Contoh: Batas per Member 15. Pukul 20.00 WIB tanggal 1 Desember Budi mengambil 5 Item stok Varian A. Di Checkout Varian B ia melihat "Jatah Anda: sisa 10 dari 15". Ia mengambil 10 Item stok Varian B, sehingga sisa jatahnya 0. Pukul 06.59 WIB tanggal 2 Desember sisanya masih 0. Pukul 07.00 WIB tanggal 2 Desember sisanya kembali 15.
+- Contoh lengkap di `tests/golden/batas-per-member.json` masih ditulis dengan Pesanan berjumlah 1 dalam satu periode, jadi tetap berlaku.
+
 ### 16.3 Mengambil Produk gratis
 
 - Tombol beli di Halaman Produk membuka Checkout seperti biasa.
@@ -1651,6 +1718,17 @@ Bagian ini ditambahkan pada 2026-11-22 (#246) untuk M6. Produk gratis hanya bisa
 - Checkout Member untuk Produk gratis menampilkan kalimat kecil "Dengan mengambil, Anda menyetujui Syarat & Ketentuan", dengan tautan ke halaman itu dan tanpa kotak centang. Kalimat ini tampil di atas tombol "Ambil gratis", sama seperti kalimat Syarat & Ketentuan di form checkout biasa (§5.2).
 - Pada pesan langkah 3 ("Produk gratis hanya untuk Member yang sedang login. Masuk dulu."), kata "Masuk" menjadi tautan ke halaman Masuk. Setelah login, Member kembali ke Checkout Varian yang sama (§7.5).
 
+▶ Keputusan 2026-12-01 (#270): Mengambil Produk gratis dengan jumlah dan jatah harian (§5.1, §16.2)
+- Checkout Member untuk Produk gratis punya pemilih jumlah. Di bawah baris "Jatah Anda: sisa N dari M" tampil "Setelah pengambilan: sisa N dari M" dan "Jatah direset setiap hari pukul 07:00 WIB." Bila Checkout masih terbuka saat pukul 07.00 WIB lewat, sisa jatahnya diperbarui sendiri.
+- Bila sisa jatah 0, tombol "Ambil gratis" tetap tampil tetapi tidak bisa ditekan, dan pesan jatah habis tampil.
+- Langkah 5 dan 6 urutan pemeriksaan di atas menjadi:
+  5. jumlah tidak sah atau Stok Varian 0, dengan pesan yang sama seperti §5.2;
+  6. sisa jatah 0: "Batas pengambilan akun gratis hari ini sudah habis (expired). Silakan tunggu reset berikutnya pada jam 07:00 WIB.";
+  7. jumlah lebih dari sisa jatah: "Sisa jatah hari ini N Item stok. Kurangi jumlah atau coba kembali setelah reset pukul 07:00 WIB.";
+  8. jumlah lebih dari Stok Varian, dengan pesan yang sama seperti §5.2.
+- Pesan jatah habis "Anda sudah mengambil N dari batas M untuk Produk ini." tidak dipakai lagi.
+- Dua pengambilan bersamaan oleh Member yang sama tetap tidak boleh melewati Batas per Member dalam satu Periode jatah.
+
 ### 16.4 Tampilan
 
 - Di toko, Produk gratis menampilkan "Gratis" di tempat Harga jual: kartu Produk, bagian Produk Unggulan, Halaman Produk, dan Checkout. Kartu Produk tidak memakai kata "Mulai" (§3.8).
@@ -1663,6 +1741,8 @@ Bagian ini ditambahkan pada 2026-11-22 (#246) untuk M6. Produk gratis hanya bisa
 - Tombol beli di Halaman Produk gratis berbunyi "Ambil gratis", sama dengan tombol di Checkout, bukan "Beli · Gratis".
 - Email "Pesanan selesai" untuk Pesanan gratis dibuka dengan "Pesanan gratis <Nomor Pesanan> sudah kami proses. Berikut Item stok Anda.", menggantikan kalimat pembuka §6.3 tentang pembayaran. Subjek dan isi email lainnya tidak berubah.
 - Letak keterangan "Gratis khusus Member, maksimal M per Member" dipertahankan: di bawah Pilihan Varian untuk Produk dengan beberapa Varian, atau tepat di bawah harga untuk Produk dengan satu Varian.
+
+▶ Keputusan 2026-12-01 (#270): Keterangan di Halaman Produk gratis menjadi "Gratis khusus Member, maksimal M per Member per hari", misalnya "Gratis khusus Member, maksimal 5 per Member per hari". Letaknya tidak berubah.
 
 ### 16.5 Pesanan gratis di keuangan
 
